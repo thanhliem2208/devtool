@@ -1,0 +1,11 @@
+{
+  "id": "apache",
+  "name": "Apache",
+  "type": "service",
+  "category": "web",
+  "exe": "bin/apache/httpd.exe",
+  "args": ["-f", "{{runtime}}/apache/httpd.conf"],
+  "port": "{{apachePort}}",
+  "order": 20,
+  "requires": ["php"]
+}

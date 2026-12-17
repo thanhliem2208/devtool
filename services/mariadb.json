@@ -1,0 +1,14 @@
+{
+  "id": "mariadb",
+  "name": "MariaDB",
+  "type": "service",
+  "category": "database",
+  "exe": ["bin/mariadb/mariadbd.exe", "bin/mariadb/mysqld.exe"],
+  "args": ["--defaults-file={{runtime}}/mariadb/my.ini"],
+  "port": "{{mysqlPort}}",
+  "order": 10,
+  "stop": {
+    "exe": "bin/mariadb/mariadb-admin.exe",
+    "args": ["--port={{mysqlPort}}", "shutdown"]
+  }
+}

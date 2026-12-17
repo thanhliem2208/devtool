@@ -1,0 +1,9 @@
+node_modules/
+bin/
+data/
+runtime/
+logs/
+www/
+services.d/
+coverage/
+*.log

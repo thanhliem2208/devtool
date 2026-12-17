@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>MyStack</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="media.css">
+</head>
+<body class="app-shell">
+  <aside class="app-sidebar">
+    <div class="app-brand"><span class="app-brand__mark">M</span><span class="app-brand__name">MyStack</span></div>
+    <nav class="app-nav" aria-label="Điều hướng chính">
+      <button class="app-nav__button app-nav__button--active" type="button">Dịch vụ</button>
+      <button class="app-nav__button" type="button" disabled>Sites</button>
+      <button class="app-nav__button" type="button" disabled>Cơ sở dữ liệu</button>
+      <button class="app-nav__button" type="button" disabled>Cài đặt</button>
+    </nav>
+  </aside>
+  <main class="app-main">
+    <header class="page-header"><div><p class="page-header__eyebrow">Môi trường local</p><h1 class="page-header__title">Dịch vụ</h1></div><div class="page-header__actions"><button class="action-button action-button--primary" id="start-all" type="button">Chạy tất cả</button><button class="action-button" id="stop-all" type="button">Dừng tất cả</button></div></header>
+    <section class="service-section" aria-labelledby="service-title"><div class="section-heading"><h2 class="section-heading__title" id="service-title">Thành phần đã đăng ký</h2><p class="section-heading__desc" id="service-summary">Đang tải trạng thái...</p></div><div class="service-list" id="service-list"></div></section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

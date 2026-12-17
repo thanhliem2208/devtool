@@ -1,0 +1,2 @@
+@media (max-width: 768px) { .app-sidebar { flex-basis: 22%; } .page-header { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 575px) { .app-shell { display: block; } .app-sidebar { padding: 16px; } .app-brand { padding-bottom: 16px; } .app-nav { display: flex; overflow-x: auto; } .app-nav__button { white-space: nowrap; } .app-main { padding: 24px 16px; } .service-row { align-items: flex-start; flex-wrap: wrap; } .service-row__actions { width: 100%; padding-left: 24px; } }

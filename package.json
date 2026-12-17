@@ -1,0 +1,18 @@
+{
+  "name": "mystack",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Portable local development environment manager",
+  "main": "main.js",
+  "scripts": {
+    "test": "node --test test/core.test.js test/manager.test.js",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

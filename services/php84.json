@@ -1,0 +1,8 @@
+{
+  "id": "php84",
+  "name": "PHP 8.4",
+  "type": "runtime",
+  "kind": "php",
+  "exe": "bin/php84/php-cgi.exe",
+  "order": 1
+}
