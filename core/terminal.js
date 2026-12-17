@@ -18,7 +18,9 @@ function prepareTerminal(paths, settings, services, siteName) {
   const file = path.join(shimDirectory, 'terminal.cmd');
   fs.copyFileSync(path.join(paths.templates, 'terminal-env.cmd.tpl'), file);
   const env = { ...process.env, PHPRC: phpDirectory, MYSTACK_SITE: site.name, MYSTACK_PHP: site.php, MYSTACK_COMPOSER: composer, MYSTACK_TERMINAL: file };
-  const directories = [phpDirectory, shimDirectory, path.join(paths.bin, 'nodejs'), path.join(paths.bin, 'mariadb', 'bin'), path.join(paths.bin, 'mariadb')];
+  const server = settings.databaseServer ?? 'mariadb';
+  if (!['mariadb', 'mysql'].includes(server)) throw new Error('Kiểu máy chủ database không hợp lệ.');
+  const directories = [phpDirectory, shimDirectory, path.join(paths.bin, 'nodejs'), path.join(paths.bin, server, 'bin'), path.join(paths.bin, server)];
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
   env.PATH = [...directories, process.env.PATH || process.env.Path || ''].join(path.delimiter);
   return { cwd: site.directory, env };

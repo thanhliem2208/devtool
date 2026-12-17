@@ -5,10 +5,11 @@
   "description": "Portable local development environment manager",
   "main": "main.js",
   "scripts": {
-    "test": "node --test test/core.test.js test/manager.test.js test/phase2.test.js test/phase5.test.js test/phase6.test.js test/electron.test.js test/sites.test.js",
+    "test": "node --test test/core.test.js test/manager.test.js test/phase2.test.js test/phase5.test.js test/phase6.test.js test/phase7.test.js test/electron.test.js test/sites.test.js",
     "dev:setup": "node scripts/dev-setup.js",
     "dev:probe": "node scripts/dev-probe.js",
     "dev:sites": "node scripts/dev-sites-probe.js",
+    "dev:https": "node scripts/dev-https-probe.js",
     "start": "electron ."
   },
   "devDependencies": {

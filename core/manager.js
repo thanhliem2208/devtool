@@ -6,6 +6,8 @@ const { createLogger } = require('./logger');
 const { render } = require('./template');
 const { writeVhosts } = require('./vhosts');
 const { preparePhpMyAdmin } = require('./tools');
+const { prepareCertificates } = require('./ssl');
+const { load: loadSites, applyHttps } = require('./sites');
 
 class ServiceManager {
   constructor(options) {
@@ -25,17 +27,30 @@ class ServiceManager {
     if (!service) throw new Error(`Unknown service: ${id}`);
     if (service.type && service.type !== 'service') throw new Error('Runtime components cannot be started independently');
     if (this.children.has(id)) return this.state(id);
+    if (['mysql', 'mariadb'].includes(id) && this.children.has(id === 'mysql' ? 'mariadb' : 'mysql')) throw new Error('Dừng máy chủ database đang chạy trước khi chuyển MySQL/MariaDB.');
     this.states.set(id, 'starting');
     const logger = this.loggers.get(id) ?? createLogger(this.paths.logs, id);
     this.loggers.set(id, logger);
     try {
       const context = { ...this.variables, ...variables, root: this.paths.root, data: this.paths.data, runtime: this.paths.runtime, logs: this.paths.logs, bin: this.paths.bin, www: this.paths.www };
       if (id === 'apache') preparePhpMyAdmin(this.paths, context);
-      const apacheConfig = id === 'apache' ? writeVhosts(this.paths, context, this.services instanceof Map ? this.services : new Map(this.services.map(item => [item.id, item]))).content : null;
-      const ports = [service.port, ...(service.additionalPorts ?? [])].filter(Boolean).map(port => Number(replaceValue(port, context)));
+      let apacheConfig = null;
+      if (id === 'apache') {
+        const serviceMap = this.services instanceof Map ? this.services : new Map(this.services.map(item => [item.id, item]));
+        const sites = applyHttps(loadSites(this.paths.sites, this.paths.www, context.tld, context.phpRuntime), context);
+        const certificates = await prepareCertificates(this.paths, sites);
+        apacheConfig = writeVhosts(this.paths, context, serviceMap, certificates).content;
+        if (sites.some(site => site.https)) context.sslPort = context.apacheSslPort;
+      }
+      const ports = [service.port, ...(service.additionalPorts ?? []), id === 'apache' && context.sslPort ? context.sslPort : null].filter(Boolean).map(port => Number(replaceValue(port, context)));
       for (const port of ports) if (!await checkPort(port)) throw new Error(`Cổng ${port} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);
       prepareTemplates(service.templates, context, this.paths.root);
       if (service.init && !fs.existsSync(path.join(this.paths.data, id, '.initialized'))) {
+        if (id === 'mysql') {
+          const directory = path.join(this.paths.data, id, 'data');
+          if (fs.existsSync(directory) && fs.readdirSync(directory).length) throw new Error('Thư mục dữ liệu MySQL đã có dữ liệu nhưng thiếu .initialized. Kiểm tra dữ liệu trước khi khởi tạo lại.');
+          fs.mkdirSync(directory, { recursive: true });
+        }
         await this.runCommand(service.init, service, context, logger);
         fs.mkdirSync(path.join(this.paths.data, id), { recursive: true });
         fs.writeFileSync(path.join(this.paths.data, id, '.initialized'), '');

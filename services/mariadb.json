@@ -3,6 +3,7 @@
   "name": "MariaDB",
   "type": "service",
   "category": "database",
+  "kind": "mysql-compatible",
   "installDir": "mariadb",
   "exe": ["bin/mariadb/bin/mariadbd.exe", "bin/mariadb/bin/mysqld.exe", "bin/mariadb/mariadbd.exe", "bin/mariadb/mysqld.exe"],
   "args": ["--defaults-file={{runtime}}/mariadb/my.ini"],

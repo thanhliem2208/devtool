@@ -34,7 +34,7 @@
       <div class="install-progress" id="install-progress" hidden><label class="field-label" for="progress-bar" id="progress-label">Đang cài đặt…</label><progress class="install-progress__bar" id="progress-bar" max="100"></progress></div>
     </section>
     <section class="app-view" id="view-databases" aria-labelledby="databases-title" hidden>
-      <div class="section-heading"><h2 class="section-heading__title" id="databases-title">Cơ sở dữ liệu</h2><p class="section-heading__desc" id="databases-summary">Khởi động MariaDB để quản lý database.</p></div>
+      <div class="section-heading"><h2 class="section-heading__title" id="databases-title">Cơ sở dữ liệu</h2><p class="section-heading__desc" id="databases-summary">Khởi động máy chủ đã chọn trong Cài đặt để quản lý database.</p><p class="section-heading__desc">Kiểu máy chủ: <strong class="database-server__value" id="database-server-value"></strong></p></div>
       <div class="database-toolbar"><button class="action-button action-button--primary" id="database-refresh" type="button">Tải lại</button><button class="action-button" id="database-open-backups" type="button">Mở thư mục backup</button></div>
       <form class="database-create" id="database-create"><label class="field-label" for="database-name">Tên database<input class="field-control" id="database-name" name="name" pattern="[A-Za-z0-9_-]{1,64}" maxlength="64" required></label><button class="action-button action-button--primary" type="submit">Tạo database</button></form>
       <p class="notice notice--error" id="database-error" role="alert" hidden></p>
@@ -43,14 +43,15 @@
     </section>
     <section class="app-view" id="view-sites" aria-labelledby="sites-title" hidden>
       <div class="section-heading"><h2 class="section-heading__title" id="sites-title">Sites trong www</h2><p class="section-heading__desc" id="sites-summary">Đang tải danh sách site…</p></div>
-      <div class="sites-toolbar"><button class="action-button action-button--primary" id="sync-hosts" type="button">Đồng bộ hosts</button><button class="action-button" id="restart-apache" type="button">Khởi động lại Apache</button><button class="action-button" id="open-www" type="button">Mở thư mục www</button></div>
+      <div class="sites-toolbar"><button class="action-button action-button--primary" id="sync-hosts" type="button">Đồng bộ hosts</button><button class="action-button" id="restart-apache" type="button">Khởi động lại Apache</button><button class="action-button" id="open-www" type="button">Mở thư mục www</button><button class="action-button" id="trust-ca" type="button">Tin cậy CA cục bộ</button></div>
+      <p class="section-heading__desc">Bật HTTPS cho tất cả site trong Cài đặt để áp dụng chung, hoặc chọn HTTPS riêng từng site. Nhập CA một lần bằng nút Tin cậy CA cục bộ, rồi khởi động lại Apache và trình duyệt. Site mới được áp dụng khi đồng bộ hosts và khởi động lại Apache.</p>
       <p class="section-heading__desc">Thêm, xóa hoặc đổi tên thư mục trong www để cập nhật danh sách. Đồng bộ hosts sẽ yêu cầu quyền quản trị Windows.</p>
       <p class="notice" id="sites-restart" role="status" hidden>Cấu hình site đã thay đổi. Khởi động lại Apache để áp dụng.</p>
       <p class="notice notice--error" id="sites-error" role="status" hidden></p>
       <p class="sites-empty" id="sites-empty" hidden>Chưa có site. Thêm thư mục dự án vào www, ví dụ www/demo/index.php. Tên thư mục dùng chữ thường, số và dấu gạch ngang.</p>
       <div class="sites-table-wrap" id="sites-table-wrap" tabindex="0" role="region" aria-label="Bảng cấu hình sites">
         <table class="sites-table">
-          <thead class="sites-table__head"><tr class="sites-table__heading"><th class="sites-table__header" scope="col">Site / Hosts</th><th class="sites-table__header" scope="col">PHP</th><th class="sites-table__header" scope="col">Document root</th><th class="sites-table__header" scope="col">Thao tác</th></tr></thead>
+          <thead class="sites-table__head"><tr class="sites-table__heading"><th class="sites-table__header" scope="col">Site / Hosts</th><th class="sites-table__header" scope="col">PHP</th><th class="sites-table__header" scope="col">Document root</th><th class="sites-table__header" scope="col">HTTPS</th><th class="sites-table__header" scope="col">Thao tác</th></tr></thead>
           <tbody class="sites-table__body" id="site-list"></tbody>
         </table>
       </div>
@@ -72,7 +73,10 @@
       <div class="section-heading"><h2 class="section-heading__title" id="settings-title">Cấu hình môi trường</h2><p class="section-heading__desc">Dừng các dịch vụ trước khi lưu thay đổi. Cấu hình có hiệu lực ở lần chạy dịch vụ tiếp theo.</p></div>
       <form class="settings-form" id="settings-form">
         <label class="field-label" for="apache-port">Cổng Apache<input class="field-control" id="apache-port" name="apachePort" type="number" min="1024" max="65535" required></label>
-        <label class="field-label" for="mysql-port">Cổng MariaDB<input class="field-control" id="mysql-port" name="mysqlPort" type="number" min="1024" max="65535" required></label>
+        <label class="field-label" for="apache-ssl-port">Cổng HTTPS<input class="field-control" id="apache-ssl-port" name="apacheSslPort" type="number" min="1024" max="65535" required></label>
+        <label class="field-check"><input class="field-check__input" id="https-all-sites" name="httpsAllSites" type="checkbox"> Bật HTTPS cho tất cả site</label>
+        <label class="field-label" for="database-server">Kiểu máy chủ<select class="field-control" id="database-server" name="databaseServer"><option class="field-option" value="mariadb">MariaDB</option><option class="field-option" value="mysql">MySQL</option></select></label>
+        <label class="field-label" for="mysql-port">Cổng database<input class="field-control" id="mysql-port" name="mysqlPort" type="number" min="1024" max="65535" required></label>
         <label class="field-label" for="site-tld">Đuôi domain<input class="field-control" id="site-tld" name="tld" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="63" required></label>
         <label class="field-label" for="php-runtime">PHP mặc định<select class="field-control" id="php-runtime" name="phpRuntime"></select></label>
         <label class="field-check"><input class="field-check__input" id="close-to-tray" name="closeToTray" type="checkbox"> Thu nhỏ xuống khay khi đóng cửa sổ</label>

@@ -68,7 +68,13 @@ function showView(name) {
 }
 
 function render(data) {
+  if (currentState && currentState.settings.databaseServer !== data.settings.databaseServer) {
+    databases = [];
+    renderDatabases();
+    document.querySelector('#databases-summary').textContent = 'Khởi động máy chủ đã chọn và bấm Tải lại.';
+  }
   currentState = data;
+  document.querySelector('#database-server-value').textContent = data.settings.databaseServer === 'mysql' ? 'MySQL' : 'MariaDB';
   const signature = JSON.stringify([data.services, data.busy, pending]);
   if (signature !== rowsSignature) {
     rowsSignature = signature;
@@ -114,7 +120,7 @@ function renderSites(data = currentState) {
   error.textContent = [data.siteError, data.hostsError].filter(Boolean).join('\n'); error.hidden = !error.textContent;
   document.querySelector('#sites-empty').hidden = !!sites.length || !!data.siteError;
   document.querySelector('#sites-table-wrap').hidden = !sites.length;
-  const signature = JSON.stringify([sites, runtimes.map(item => [item.id, item.name, item.installed]), data.settings.phpRuntime, data.settings.apachePort]);
+  const signature = JSON.stringify([sites, runtimes.map(item => [item.id, item.name, item.installed]), data.settings.phpRuntime, data.settings.apachePort, data.settings.apacheSslPort, data.settings.httpsAllSites]);
   if (sitesSignature !== signature) {
     sitesSignature = signature;
   siteList.replaceChildren(...sites.map(site => {
@@ -135,12 +141,19 @@ function renderSites(data = currentState) {
     const docroot = document.createElement('input'); docroot.className = 'field-control'; docroot.value = site.docrootOverride; docroot.placeholder = 'Tự nhận diện'; docroot.setAttribute('aria-label', 'Document root cho ' + site.name);
     const path = document.createElement('p'); path.className = 'site-row__path'; path.textContent = site.docroot;
     docrootCell.append(docroot, path);
+    const sslCell = document.createElement('td'); sslCell.className = 'sites-table__cell';
+    const httpsLabel = document.createElement('label'); httpsLabel.className = 'field-check';
+    const https = document.createElement('input'); https.className = 'field-check__input'; https.type = 'checkbox'; https.checked = site.https;
+    https.disabled = data.settings.httpsAllSites;
+    https.setAttribute('aria-label', 'HTTPS cho ' + site.name);
+    const httpsText = document.createElement('span'); httpsText.className = 'site-row__https-label'; httpsText.textContent = data.settings.httpsAllSites ? 'Theo Apache' : 'HTTPS';
+    httpsLabel.append(https, httpsText); sslCell.append(httpsLabel);
     const actionsCell = document.createElement('td'); actionsCell.className = 'sites-table__cell';
     const actions = document.createElement('div'); actions.className = 'site-row__actions';
-    const save = button('Lưu', () => { const value = { name: site.name, php: php.value, docroot: docroot.value.trim() }; mutate(() => window.api.setSite(value), 'Đã lưu cấu hình ' + site.name + '. Khởi động lại Apache nếu đang chạy.'); });
-    const open = button('Mở site', () => request(() => window.api.openUrl('http://' + site.host + ':' + data.settings.apachePort)));
+    const save = button('Lưu', () => { const value = { name: site.name, php: php.value, docroot: docroot.value.trim() }; if (!data.settings.httpsAllSites) value.https = https.checked; mutate(() => window.api.setSite(value), 'Đã lưu cấu hình ' + site.name + '. Khởi động lại Apache nếu đang chạy.'); });
+    const open = button('Mở site', () => request(() => window.api.openUrl((site.https ? 'https://' : 'http://') + site.host + ':' + (site.https ? data.settings.apacheSslPort : data.settings.apachePort))));
     const folder = button('Thư mục', () => request(() => window.api.openSite(site.name)));
-    actions.append(save, open, folder); actionsCell.append(actions); row.append(content, phpCell, docrootCell, actionsCell); return row;
+    actions.append(save, open, folder); actionsCell.append(actions); row.append(content, phpCell, docrootCell, sslCell, actionsCell); return row;
   }));
   }
   for (const row of siteList.children) {
@@ -179,23 +192,26 @@ function renderDatabases() {
     const drop = button('Xóa', async () => { const confirmation = window.prompt('Nhập lại tên database để xác nhận:', ''); if (confirmation !== null) { await mutate(() => window.api.dropDatabase(name, confirmation), 'Đã xóa ' + name + '.'); loadDatabases(); } });
     actions.append(backup, restore, drop); row.append(title, actions); return row;
   }));
-  document.querySelector('#databases-summary').textContent = databases.length + ' database';
+  const server = currentState?.settings.databaseServer === 'mysql' ? 'MySQL' : 'MariaDB';
+  document.querySelector('#database-server-value').textContent = server;
+  document.querySelector('#databases-summary').textContent = databases.length + ' database trên ' + server;
 }
 
 function updateControls() {
   const disabled = pending || currentState?.busy;
-  for (const id of ['start-all', 'stop-all', 'save-settings', 'sync-hosts']) document.getElementById(id).disabled = !!disabled;
+  for (const id of ['start-all', 'stop-all', 'save-settings', 'sync-hosts', 'trust-ca']) document.getElementById(id).disabled = !!disabled;
   const apache = currentState?.services.find(item => item.id === 'apache');
   document.querySelector('#restart-apache').disabled = !!disabled || !apache?.installed || !!currentState?.siteError;
   document.querySelector('#restart-apache').textContent = apache?.state === 'running' ? 'Khởi động lại Apache' : 'Khởi động Apache';
-  siteList.querySelectorAll('.field-control, .service-row__action').forEach(element => { element.disabled = !!disabled; });
+  siteList.querySelectorAll('.field-control, .field-check__input, .service-row__action').forEach(element => { element.disabled = !!disabled; });
+  siteList.querySelectorAll('.field-check__input').forEach(element => { element.disabled = !!disabled || !!currentState?.settings.httpsAllSites; });
 }
 
 function fillSettings() {
   if (!currentState) return;
   const settings = currentState.settings;
-  for (const name of ['apachePort', 'mysqlPort', 'tld']) settingsForm.elements[name].value = settings[name];
-  for (const name of ['closeToTray', 'startMinimized']) settingsForm.elements[name].checked = settings[name];
+  for (const name of ['apachePort', 'apacheSslPort', 'mysqlPort', 'tld', 'databaseServer']) settingsForm.elements[name].value = settings[name];
+  for (const name of ['closeToTray', 'startMinimized', 'httpsAllSites']) settingsForm.elements[name].checked = settings[name];
   settingsForm.elements.phpRuntime.replaceChildren(...currentState.services.filter(service => service.kind === 'php').map(service => {
     const option = document.createElement('option'); option.className = 'field-option'; option.value = service.id; option.textContent = service.name; return option;
   }));
@@ -224,6 +240,7 @@ document.querySelectorAll('.app-nav__button').forEach(item => item.addEventListe
 document.querySelector('#start-all').addEventListener('click', () => mutate(() => window.api.startAll(), 'Đã chạy các dịch vụ.'));
 document.querySelector('#stop-all').addEventListener('click', () => mutate(() => window.api.stopAll(), 'Đã dừng các dịch vụ.'));
 document.querySelector('#sync-hosts').addEventListener('click', () => mutate(() => window.api.syncHosts(), 'Đã đồng bộ hosts.'));
+document.querySelector('#trust-ca').addEventListener('click', () => mutate(() => window.api.trustCA(), 'Đã nhập CA vào kho tin cậy của tài khoản Windows. Khởi động lại trình duyệt.'));
 document.querySelector('#restart-apache').addEventListener('click', () => mutate(() => window.api.restart('apache'), 'Đã khởi động lại Apache.'));
 document.querySelector('#open-www').addEventListener('click', () => request(() => window.api.openPath('www')));
 document.querySelector('#refresh-logs').addEventListener('click', loadLogs);
@@ -249,9 +266,9 @@ settingsForm.addEventListener('submit', async event => {
   event.preventDefault();
   const form = new FormData(settingsForm);
   const data = await mutate(() => window.api.setSettings({
-    apachePort: Number(form.get('apachePort')), mysqlPort: Number(form.get('mysqlPort')),
+    apachePort: Number(form.get('apachePort')), apacheSslPort: Number(form.get('apacheSslPort')), mysqlPort: Number(form.get('mysqlPort')), databaseServer: form.get('databaseServer'),
     tld: form.get('tld'), phpRuntime: form.get('phpRuntime'),
-    closeToTray: form.get('closeToTray') === 'on', startMinimized: form.get('startMinimized') === 'on'
+    closeToTray: form.get('closeToTray') === 'on', startMinimized: form.get('startMinimized') === 'on', httpsAllSites: form.get('httpsAllSites') === 'on'
   }), 'Đã lưu cài đặt.');
   if (data) fillSettings();
 });

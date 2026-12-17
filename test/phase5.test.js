@@ -23,6 +23,8 @@ test('phase 5 terminal keeps the site PHP runtime in PATH', () => {
   const terminal = prepareTerminal(paths, { tld: 'test', phpRuntime: 'php83' }, services, 'demo');
   assert.equal(terminal.env.MYSTACK_PHP, 'php83');
   assert.match(terminal.env.PATH, /php83/);
+  const mysqlTerminal = prepareTerminal(paths, { tld: 'test', phpRuntime: 'php83', databaseServer: 'mysql' }, services, 'demo');
+  assert.ok(mysqlTerminal.env.PATH.split(path.delimiter).includes(path.join(paths.bin, 'mysql', 'bin')));
   fs.rmSync(root, { recursive: true, force: true });
 });
 

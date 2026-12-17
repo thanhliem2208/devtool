@@ -1,0 +1,26 @@
+{
+  "id": "mysql",
+  "name": "MySQL",
+  "type": "service",
+  "kind": "mysql-compatible",
+  "category": "database",
+  "exe": "bin/mysql/bin/mysqld.exe",
+  "args": ["--defaults-file={{runtime}}/mysql/my.ini"],
+  "port": "{{mysqlPort}}",
+  "templates": [
+    { "from": "templates/mysql.ini.tpl", "to": "runtime/mysql/my.ini" }
+  ],
+  "init": {
+    "exe": "bin/mysql/bin/mysqld.exe",
+    "args": ["--defaults-file={{runtime}}/mysql/my.ini", "--initialize-insecure", "--console"]
+  },
+  "commandTimeout": 120000,
+  "startTimeout": 30000,
+  "stopTimeout": 15000,
+  "settleMs": 500,
+  "order": 11,
+  "stop": {
+    "exe": ["bin/mysql/bin/mysqladmin.exe", "bin/mysql/mysqladmin.exe"],
+    "args": ["--no-defaults", "--protocol=TCP", "--host=127.0.0.1", "--port={{mysqlPort}}", "--user=root", "shutdown"]
+  }
+}

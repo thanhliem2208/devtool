@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   setSettings: value => invoke('settings:set', value),
   sites: () => invoke('sites:list'),
   setSite: value => invoke('sites:set', value),
+  trustCA: () => invoke('ssl:trust'),
   syncHosts: () => invoke('hosts:sync'),
   openUrl: url => invoke('open:url', url),
   openPath: key => invoke('open:path', key),

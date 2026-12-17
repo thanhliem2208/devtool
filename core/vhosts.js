@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { validName, load } = require('./sites');
+const { validName, load, applyHttps } = require('./sites');
+const { existingCertificates } = require('./ssl');
 
 function validHost(host) {
   return typeof host === 'string' && host.length <= 253 && host.split('.').every(validName);
@@ -24,8 +25,22 @@ function renderVhost(site, settings, runtimeRoot) {
   return `<VirtualHost 127.0.0.1:${settings.apachePort}>\n    ServerName ${value.host}\n    DocumentRoot "${configPath(value.docroot)}"\n    <Directory "${configPath(value.docroot)}">\n        Options Indexes FollowSymLinks ExecCGI\n        AllowOverride All\n        Require all granted\n    </Directory>${php}\n</VirtualHost>`;
 }
 
-function renderVhosts(sites, settings, runtimeRoot) {
-  return sites.map(site => renderVhost(site, settings, runtimeRoot)).join('\n\n');
+function renderSslVhost(site, settings, runtimeRoot, ssl) {
+  const value = normalizeSite(site);
+  if (!ssl?.cert || !ssl?.key || !Number.isInteger(settings.apacheSslPort) || settings.apacheSslPort < 1024 || settings.apacheSslPort > 65535 || settings.apacheSslPort === settings.apachePort) throw new Error('Cấu hình SSL không hợp lệ.');
+  return renderVhost(value, { ...settings, apachePort: settings.apacheSslPort }, runtimeRoot).replace('</VirtualHost>', `    SSLEngine on\n    SSLCertificateFile "${configPath(ssl.cert)}"\n    SSLCertificateKeyFile "${configPath(ssl.key)}"\n</VirtualHost>`);
+}
+
+function renderVhosts(sites, settings, runtimeRoot, certificates = new Map()) {
+  const enabled = sites.filter(site => site.https);
+  for (const site of enabled) if (!certificates.has(site.name)) throw new Error('Chưa có chứng chỉ HTTPS cho ' + site.host + '. Lưu site hoặc khởi động Apache để tạo chứng chỉ.');
+  const ssl = enabled.length ? `LoadModule socache_shmcb_module "${configPath(runtimeRoot)}/apache/modules/mod_socache_shmcb.so"\nLoadModule ssl_module "${configPath(runtimeRoot)}/apache/modules/mod_ssl.so"\nListen 127.0.0.1:${settings.apacheSslPort}\nSSLProtocol -all +TLSv1.2 +TLSv1.3\n` : '';
+  return ssl + sites.flatMap(site => {
+    const http = renderVhost(site, settings, runtimeRoot);
+    if (!site.https) return [http];
+    const redirect = settings.httpsAllSites ? http.replace('</VirtualHost>', `    Redirect temp / https://${site.host}:${settings.apacheSslPort}/\n</VirtualHost>`) : http;
+    return [redirect, renderSslVhost(site, settings, runtimeRoot, certificates.get(site.name))];
+  }).join('\n\n');
 }
 
 function hostsBlock(sites, address = '127.0.0.1') {
@@ -56,11 +71,11 @@ function hostsStatus(content, sites) {
   return sites.map(site => ({ host: site.host, status: !records.has(site.host) ? 'missing' : [...records.get(site.host)].every(address => ['127.0.0.1', '::1'].includes(address)) ? 'ready' : 'conflict' }));
 }
 
-function writeVhosts(paths, settings, services) {
+function writeVhosts(paths, settings, services, certificates) {
   if (services.get(settings.phpRuntime)?.kind !== 'php') throw new Error('PHP mặc định chưa được đăng ký.');
-  const sites = load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+  const sites = applyHttps(load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings);
   for (const site of sites) if (services.get(site.php)?.kind !== 'php') throw new Error('PHP chưa được đăng ký cho site ' + site.name);
-  const content = renderVhosts([{ name: 'localhost', host: 'localhost', docroot: paths.www, php: settings.phpRuntime }, ...sites], settings, paths.bin) + '\n';
+  const content = renderVhosts([{ name: 'localhost', host: 'localhost', docroot: paths.www, php: settings.phpRuntime }, ...sites], settings, paths.bin, certificates ?? existingCertificates(paths, sites)) + '\n';
   const file = path.join(paths.runtime, 'apache', 'vhosts.conf');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
@@ -72,4 +87,4 @@ function writeVhosts(paths, settings, services) {
   return { sites, content };
 }
 
-module.exports = { renderVhost, renderVhosts, hostsBlock, updateHosts, hostsStatus, writeVhosts, validHost };
+module.exports = { renderVhost, renderSslVhost, renderVhosts, hostsBlock, updateHosts, hostsStatus, writeVhosts, validHost };

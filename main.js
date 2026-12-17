@@ -12,7 +12,8 @@ const sites = require('./core/sites');
 const vhosts = require('./core/vhosts');
 const { syncHosts } = require('./core/hosts');
 const { openTerminal } = require('./core/terminal');
-const { createDatabaseApi, backupFilename } = require('./core/database');
+const { createDatabaseApi, backupFilename, connectionOptions } = require('./core/database');
+const { prepareCertificates, existingCertificates, trustCA } = require('./core/ssl');
 
 const root = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirname(process.execPath) : __dirname);
 const paths = createPaths(root);
@@ -26,8 +27,10 @@ let busy = false;
 function state() {
   let siteData = [], hosts = [], siteError = '', hostsError = '', apacheNeedsRestart = false;
   try {
-    siteData = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
-    const desired = vhosts.renderVhosts([{ name: 'localhost', host: 'localhost', docroot: paths.www, php: settings.phpRuntime }, ...siteData], settings, paths.bin) + '\n';
+    siteData = sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings);
+    const certificates = existingCertificates(paths, siteData);
+    const renderableSites = siteData.map(site => site.https && !certificates.has(site.name) ? { ...site, https: false } : site);
+    const desired = vhosts.renderVhosts([{ name: 'localhost', host: 'localhost', docroot: paths.www, php: settings.phpRuntime }, ...renderableSites], settings, paths.bin, certificates) + '\n';
     apacheNeedsRestart = manager.state('apache') === 'running' && manager.apacheConfig !== desired;
   } catch (error) { siteError = error.message; }
   try { hosts = vhosts.hostsStatus(fs.readFileSync(hostsPath, 'utf8'), siteData); }
@@ -46,6 +49,7 @@ async function exclusive(action) {
 async function startAll() {
   const errors = [];
   for (const service of registry.services.filter(item => (item.type || 'service') === 'service')) {
+    if (['mysql', 'mariadb'].includes(service.id) && service.id !== settings.databaseServer) continue;
     try { await manager.start(service.id); } catch (error) { errors.push(error.message); }
   }
   if (errors.length) throw new Error(errors.join('\n'));
@@ -54,11 +58,9 @@ function regenerateVhosts() {
   return vhosts.writeVhosts(paths, settings, services).sites;
 }
 function databaseApi() {
-  if (manager.state('mariadb') !== 'running') throw new Error('Hãy khởi động MariaDB trước.');
-  const resolve = value => path.resolve(root, value);
-  const mariadb = ['bin/mariadb/bin/mariadb.exe', 'bin/mariadb/mariadb.exe'].map(resolve);
-  const dump = ['bin/mariadb/bin/mariadb-dump.exe', 'bin/mariadb/mariadb-dump.exe'].map(resolve);
-  return createDatabaseApi({ mariadb, dump, port: settings.mysqlPort });
+  const server = settings.databaseServer;
+  if (manager.state(server) !== 'running') throw new Error(`Hãy khởi động ${server === 'mysql' ? 'MySQL' : 'MariaDB'} trước.`);
+  return createDatabaseApi(connectionOptions(paths, settings));
 }
 function respond(handler) {
   return async (event, value) => {
@@ -118,7 +120,11 @@ async function install(value) {
 }
 function registerIpc() {
   ipcMain.handle('state', respond(() => state()));
-  for (const action of ['start', 'stop', 'restart']) ipcMain.handle(action, respond(value => exclusive(() => manager[action](validateServiceId(value?.id, services)))));
+  for (const action of ['start', 'stop', 'restart']) ipcMain.handle(action, respond(value => exclusive(() => {
+    const id = validateServiceId(value?.id, services);
+    if (action !== 'stop' && ['mysql', 'mariadb'].includes(id) && id !== settings.databaseServer) throw new Error('Chọn kiểu máy chủ này trong Cài đặt trước khi chạy.');
+    return manager[action](id);
+  })));
   ipcMain.handle('startAll', respond(() => exclusive(startAll)));
   ipcMain.handle('stopAll', respond(() => exclusive(() => manager.stopAll())));
   ipcMain.handle('install', respond(value => exclusive(() => install(value))));
@@ -127,25 +133,37 @@ function registerIpc() {
     const file = path.join(paths.logs, id + '.log');
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).slice(-count) : [];
   }));
-  ipcMain.handle('settings:set', respond(value => exclusive(() => {
+  ipcMain.handle('settings:set', respond(value => exclusive(async () => {
     if (!isRecord(value)) throw new Error('Settings must be an object');
     if (manager.children.size) throw new Error('Dừng dịch vụ trước khi đổi cài đặt.');
     const next = { ...settings, ...value };
     if (services.get(next.phpRuntime)?.kind !== 'php') throw new Error('Chọn phiên bản PHP đã đăng ký.');
+    const databaseService = services.get(next.databaseServer);
+    if (databaseService?.kind !== 'mysql-compatible' || (next.databaseServer !== settings.databaseServer && !fs.existsSync(resolveCommand(databaseService, next, root).exe))) throw new Error('Cài kiểu máy chủ đã chọn trước khi lưu.');
     validateSettings(next);
+    await prepareCertificates(paths, sites.applyHttps(sites.load(paths.sites, paths.www, next.tld, next.phpRuntime), next));
     vhosts.writeVhosts(paths, next, services);
     Object.assign(settings, saveSettings(paths.settings, next));
     return settings;
   })));
   ipcMain.handle('sites:list', respond(() => state().sites));
-  ipcMain.handle('sites:set', respond(value => exclusive(() => {
+  ipcMain.handle('sites:set', respond(value => exclusive(async () => {
     const php = value?.php || settings.phpRuntime;
     const runtime = services.get(php);
     if (runtime?.kind !== 'php' || !fs.existsSync(resolveCommand(runtime, settings, root).exe)) throw new Error('Cài PHP được chọn trong Dịch vụ trước khi lưu site.');
+    const previous = fs.existsSync(paths.sites) ? fs.readFileSync(paths.sites) : null;
     const result = sites.set(paths.sites, paths.www, settings, services, value);
-    regenerateVhosts(); return result;
+    try {
+      await prepareCertificates(paths, sites.applyHttps(result, settings));
+      regenerateVhosts(); return result;
+    } catch (error) {
+      if (previous === null) fs.rmSync(paths.sites, { force: true }); else fs.writeFileSync(paths.sites, previous);
+      throw error;
+    }
   })));
+  ipcMain.handle('ssl:trust', respond(() => exclusive(() => trustCA(paths))));
   ipcMain.handle('hosts:sync', respond(() => exclusive(async () => {
+    await prepareCertificates(paths, sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings));
     const siteData = regenerateVhosts();
     const current = fs.readFileSync(hostsPath, 'utf8');
     vhosts.updateHosts(current, siteData);

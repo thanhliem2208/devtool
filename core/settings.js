@@ -4,7 +4,9 @@ const path = require('node:path');
 const defaults = {
   apachePort: 8080,
   apacheSslPort: 8443,
+  httpsAllSites: false,
   mysqlPort: 3307,
+  databaseServer: 'mariadb',
   tld: 'test',
   phpRuntime: 'php84',
   autostart: ['mariadb', 'apache'],
@@ -22,6 +24,8 @@ function validate(settings) {
   if (typeof settings.tld !== 'string' || settings.tld.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(settings.tld)) throw new Error('tld must be a valid domain label with lowercase letters, numbers, and hyphens');
   if (!Array.isArray(settings.autostart) || settings.autostart.some(value => typeof value !== 'string')) throw new Error('autostart must be an array of service ids');
   if (typeof settings.phpRuntime !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(settings.phpRuntime)) throw new Error('Invalid PHP runtime');
+  if (!['mariadb', 'mysql'].includes(settings.databaseServer)) throw new Error('Kiểu máy chủ phải là MariaDB hoặc MySQL');
+  if (typeof settings.httpsAllSites !== 'boolean') throw new Error('httpsAllSites must be a boolean');
   for (const key of ['closeToTray', 'startMinimized']) if (typeof settings[key] !== 'boolean') throw new Error(`${key} must be a boolean`);
   return settings;
 }

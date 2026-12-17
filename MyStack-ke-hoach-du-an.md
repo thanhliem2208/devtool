@@ -32,7 +32,7 @@ Phiên bản tài liệu: 1.0 · Ngày lập: 14/12/2026 · Nền tảng mục t
 | 6 | Tắt sạch mọi tiến trình khi đóng app, không để process mồ côi | Bắt buộc |
 | 7 | phpMyAdmin và Mailpit tích hợp sẵn | Nên có |
 | 8 | Composer, Node.js portable và nút mở terminal đúng môi trường của site | Nên có |
-| 9 | Quản lý database: tạo, xoá, backup, restore | Nên có |
+| 9 | Quản lý database: tạo, xoá, backup, restore cho MariaDB/MySQL | Nên có |
 | 10 | HTTPS cho site (chứng chỉ cục bộ) | Nên có |
 | 11 | Thêm dịch vụ tuỳ chỉnh qua `services.d/*.json` | Bắt buộc |
 | 12 | Xuất/nhập cấu hình để chia sẻ cho bạn bè | Nên có |
@@ -307,7 +307,7 @@ Khoá là **tên thư mục** trong `www/`. Site không có trong file này dùn
 2. Nhập CA vào kho chứng chỉ **của người dùng hiện tại** (`certutil -addstore -user Root`). Windows hiện hộp thoại xác nhận một lần. Cách này không cần quyền Admin.
 3. Với mỗi site bật HTTPS, ký một chứng chỉ riêng có `subjectAltName` đúng tên host, lưu ở `data/ssl/sites/<tên>/`.
 4. Sinh thêm virtual host cổng `apacheSslPort` kèm `SSLEngine on` và đường dẫn chứng chỉ.
-5. Công cụ tạo chứng chỉ: dùng `openssl.exe` đi kèm bản Apache Lounge với template `templates/ssl/openssl.cnf.tpl`. Nếu bản Apache người dùng cài không có `openssl.exe`, dùng thư viện JS thuần (`node-forge`) làm phương án dự phòng. Cần xác nhận khi làm Giai đoạn 7.
+5. Công cụ tạo chứng chỉ: dùng `openssl.exe` đi kèm bản Apache Lounge với template `templates/ssl/openssl.cnf.tpl`. Đã xác minh binary trên máy hiện tại; nếu thiếu thì báo cài bản Apache có OpenSSL, không thêm dependency npm.
 6. Firefox dùng kho chứng chỉ riêng: ghi chú trong tài liệu cách nhập CA thủ công.
 
 ### 6.7. Quản lý database (Giai đoạn 6)
@@ -382,7 +382,7 @@ Mọi kênh dùng `ipcRenderer.invoke` và trả về `{ ok: true, data }` hoặ
 | `hosts:sync` | | | Mở UAC |
 | `db:list` / `db:create` / `db:drop` / `db:backup` / `db:restore` | | | Giai đoạn 6 |
 | `terminal:open` | `{site}` | | |
-| `ssl:enable` | `{site}` | | Giai đoạn 7 |
+| `ssl:trust` | | Đường dẫn CA công khai | Nhập CA vào kho người dùng; bật HTTPS qua `sites:set` |
 | `profile:export` / `profile:import` | | | Giai đoạn 8 |
 | `health` | | danh sách vấn đề | |
 | `open:url` | `{url}` | | Chỉ chấp nhận `http`/`https` |
@@ -564,11 +564,11 @@ Menu: Mở MyStack · Chạy tất cả · Dừng tất cả · Thoát. Biểu t
 | Việc | File |
 |------|------|
 | Tạo CA, ký chứng chỉ theo site, nhập CA vào kho người dùng | `core/ssl.js`, `templates/ssl/openssl.cnf.tpl` |
-| Vhost cổng SSL, module `ssl` trong Apache | `templates/httpd.conf.tpl`, `core/vhosts.js` |
-| Ô HTTPS trong màn hình Sites | `ui/views/sites.js` |
+| Vhost cổng SSL, module `ssl` trong Apache | `core/vhosts.js` (sinh vào `runtime/apache/vhosts.conf`, được include bởi `httpd.conf`) |
+| Ô HTTPS trong màn hình Sites, cổng HTTPS trong Cài đặt | `ui/index.html`, `ui/app.js`, `main.js`, `preload.js` |
 | Tài liệu cách nhập CA vào Firefox | `docs/https-local.md` |
 
-**Việc cần xác minh:** bản Apache đang dùng có `openssl.exe` đi kèm không (nếu không thì dùng phương án thư viện JS), lệnh `certutil -addstore -user Root` hoạt động ổn trên Windows 10 và 11, chứng chỉ có `subjectAltName` đúng thì Chrome/Edge không cảnh báo.
+**Đã xác minh:** Apache/OpenSSL/PHP 8.3 thật phục vụ HTTPS, xác minh CA và SAN, đường dẫn tiếng Việt có dấu cách, tắt HTTPS sau restart qua `npm run dev:https`. Còn nghiệm thu nút nhập CA qua certutil trên Windows 10/11 và Chrome/Edge.
 
 **Nghiệm thu:** `https://demo.test:8443` hiển thị ổ khoá hợp lệ trên Chrome/Edge, không còn cảnh báo chứng chỉ.
 
@@ -782,7 +782,7 @@ Một tính năng được coi là xong khi **tất cả** đều đạt:
 | `ui/index.html`, `ui/app.js`, `core/sites.js`, `core/vhosts.js`, `core/hosts.js` | 4 | Xong mã nguồn, 21 test và probe Apache/PHP thật; còn nghiệm thu UAC/giao diện trên Windows sạch |
 | `services/phpmyadmin.json`, `mailpit.json`, `composer.json`, `nodejs.json`, `core/terminal.js`, `core/tools.js`, `ui/index.html`, `ui/app.js` | 5 | Đã viết và có test tự động; cần nghiệm thu binary thật trên Windows |
 | `core/database.js`, `ui/index.html`, `ui/app.js`, `preload.js`, `main.js` | 6 | Đã viết và có test tự động; cần nghiệm thu MariaDB thật trên Windows |
-| `core/ssl.js`, `templates/ssl/openssl.cnf.tpl` | 7 | Chưa viết |
+| `core/ssl.js`, `core/vhosts.js`, `core/sites.js`, `templates/ssl/openssl.cnf.tpl`, `docs/https-local.md` | 7 | Đã viết và có test tự động; cần nghiệm thu certutil/Chrome trên Windows |
 | `core/health.js`, `core/profile.js` | 8 | Chưa viết |
 | `scripts/*`, `docs/*`, `README.md`, `LICENSE`, `THIRD-PARTY-LICENSES.md`, `assets/*` | 8–9 | Chưa viết |
 

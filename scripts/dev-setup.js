@@ -32,6 +32,12 @@ if (fs.existsSync(mariadbTemplate)) {
 }
 
 const phpTemplate = path.join(paths.root, 'templates', 'php.ini.tpl');
+const mysqlTemplate = path.join(paths.templates, 'mysql.ini.tpl');
+if (fs.existsSync(mysqlTemplate)) {
+  const output = path.join(paths.runtime, 'mysql', 'my.ini');
+  fs.mkdirSync(path.dirname(output), { recursive: true });
+  fs.writeFileSync(output, render(fs.readFileSync(mysqlTemplate, 'utf8'), variables));
+}
 for (const service of registry.services.filter(item => item.kind === 'php')) {
   const output = path.join(paths.root, 'bin', service.id, 'php.ini');
   if (fs.existsSync(path.dirname(output)) && fs.existsSync(phpTemplate)) {

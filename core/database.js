@@ -19,6 +19,15 @@ function executable(bin) {
   return candidates.find(file => fs.existsSync(file)) ?? candidates[0];
 }
 
+function connectionOptions(paths, settings) {
+  const server = settings.databaseServer ?? 'mariadb';
+  if (!['mysql', 'mariadb'].includes(server)) throw new Error('Kiểu máy chủ database không hợp lệ.');
+  const client = server === 'mysql' ? 'mysql' : 'mariadb';
+  const dump = server === 'mysql' ? 'mysqldump' : 'mariadb-dump';
+  const candidates = name => ['bin', ''].map(folder => path.join(paths.bin, server, folder, name + '.exe'));
+  return { mariadb: candidates(client), dump: candidates(dump), port: settings.mysqlPort };
+}
+
 function run(exe, args, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(exe, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -44,7 +53,9 @@ function backupFilename(name, date = new Date()) {
 function createDatabaseApi(options) {
   const mariadb = executable(options.mariadb ?? 'mariadb.exe');
   const dump = executable(options.dump ?? 'mariadb-dump.exe');
-  const common = ['--host=127.0.0.1', `--port=${Number(options.port ?? 3307)}`, `--user=${options.user ?? 'root'}`];
+  const port = options.port ?? 3307;
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Cổng database không hợp lệ.');
+  const common = ['--no-defaults', '--protocol=TCP', '--default-character-set=utf8mb4', '--host=127.0.0.1', `--port=${port}`, `--user=${options.user ?? 'root'}`];
   return {
     list: async () => (await run(mariadb, [...common, '--batch', '--skip-column-names', '-e', 'SHOW DATABASES'])).split(/\r?\n/).filter(Boolean),
     create: name => run(mariadb, [...common, '-e', `CREATE DATABASE \`${validateName(name)}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`]),
@@ -74,4 +85,4 @@ function createDatabaseApi(options) {
   };
 }
 
-module.exports = { validateName, validateSqlFile, backupFilename, createDatabaseApi };
+module.exports = { validateName, validateSqlFile, backupFilename, connectionOptions, createDatabaseApi };

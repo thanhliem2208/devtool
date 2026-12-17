@@ -35,8 +35,13 @@ function load(file, www, tld, defaultPhp) {
     const value = Object.hasOwn(configured, site.name) ? configured[site.name] : {};
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Cấu hình site không hợp lệ: ' + site.name);
     if (value.php !== undefined && (typeof value.php !== 'string' || !/^[a-zA-Z0-9_-]*$/.test(value.php))) throw new Error('PHP runtime không hợp lệ cho site ' + site.name);
-    return { ...site, php: value.php || defaultPhp, phpOverride: value.php || '', docrootOverride: value.docroot || '', docroot: value.docroot ? resolveDocroot(site.directory, value.docroot) : resolveDocroot(site.directory, path.relative(site.directory, site.docroot)) };
+    if (value.https !== undefined && typeof value.https !== 'boolean') throw new Error('HTTPS phải là boolean cho site ' + site.name);
+    return { ...site, php: value.php || defaultPhp, phpOverride: value.php || '', docrootOverride: value.docroot || '', https: value.https === true, docroot: value.docroot ? resolveDocroot(site.directory, value.docroot) : resolveDocroot(site.directory, path.relative(site.directory, site.docroot)) };
   });
+}
+
+function applyHttps(sites, settings) {
+  return sites.map(site => ({ ...site, https: settings.httpsAllSites === true || site.https === true }));
 }
 
 function save(file, sites) {
@@ -48,7 +53,7 @@ function save(file, sites) {
 }
 
 function set(file, www, settings, services, value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['name', 'php', 'docroot'].includes(key))) throw new Error('Cấu hình site không hợp lệ.');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['name', 'php', 'docroot', 'https'].includes(key))) throw new Error('Cấu hình site không hợp lệ.');
   const site = scanSites(www, settings.tld).find(item => item.name === value.name);
   if (!site) throw new Error('Không tìm thấy site trong www/.');
   if (value.php !== undefined && value.php !== '' && (typeof value.php !== 'string' || services.get(value.php)?.kind !== 'php')) throw new Error('Chọn PHP đã đăng ký.');
@@ -57,6 +62,7 @@ function set(file, www, settings, services, value) {
   if (!configured || typeof configured !== 'object' || Array.isArray(configured)) throw new Error('Cấu hình sites.json phải là object.');
   const next = { ...(Object.hasOwn(configured, site.name) ? configured[site.name] : {}) };
   for (const key of ['php', 'docroot']) if (value[key] !== undefined) { if (value[key]) next[key] = value[key]; else delete next[key]; }
+  if (value.https !== undefined) { if (typeof value.https !== 'boolean') throw new Error('HTTPS phải là boolean.'); next.https = value.https; }
   Object.defineProperty(configured, site.name, { value: next, enumerable: true, configurable: true, writable: true });
   const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
   save(file, configured);
@@ -64,4 +70,4 @@ function set(file, www, settings, services, value) {
   catch (error) { if (previous === null) fs.rmSync(file); else fs.writeFileSync(file, previous); throw error; }
 }
 
-module.exports = { validName, scanSites, load, save, set, resolveDocroot };
+module.exports = { validName, scanSites, load, applyHttps, save, set, resolveDocroot };
