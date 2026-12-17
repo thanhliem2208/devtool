@@ -3,12 +3,22 @@
   "name": "MariaDB",
   "type": "service",
   "category": "database",
-  "exe": ["bin/mariadb/mariadbd.exe", "bin/mariadb/mysqld.exe"],
+  "exe": ["bin/mariadb/bin/mariadbd.exe", "bin/mariadb/bin/mysqld.exe", "bin/mariadb/mariadbd.exe", "bin/mariadb/mysqld.exe"],
   "args": ["--defaults-file={{runtime}}/mariadb/my.ini"],
   "port": "{{mysqlPort}}",
+  "templates": [
+    { "from": "templates/my.ini.tpl", "to": "runtime/mariadb/my.ini" }
+  ],
+  "init": {
+    "exe": ["bin/mariadb/bin/mariadb-install-db.exe", "bin/mariadb/bin/mysql_install_db.exe", "bin/mariadb/mariadb-install-db.exe", "bin/mariadb/mysql_install_db.exe"],
+    "args": ["--datadir={{data}}/mariadb/data"]
+  },
+  "startTimeout": 15000,
+  "stopTimeout": 15000,
+  "settleMs": 500,
   "order": 10,
   "stop": {
-    "exe": "bin/mariadb/mariadb-admin.exe",
-    "args": ["--port={{mysqlPort}}", "shutdown"]
+    "exe": ["bin/mariadb/bin/mariadb-admin.exe", "bin/mariadb/bin/mysqladmin.exe", "bin/mariadb/mariadb-admin.exe", "bin/mariadb/mysqladmin.exe"],
+    "args": ["--host=127.0.0.1", "--port={{mysqlPort}}", "--user=root", "shutdown"]
   }
 }

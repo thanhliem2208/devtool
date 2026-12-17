@@ -7,7 +7,7 @@ function normalizeSite(site) {
 
 function renderVhost(site, settings, runtimeRoot) {
   const value = normalizeSite(site);
-  const php = value.php ? `\n    FcgidWrapper "${runtimeRoot}/${value.php}/php-cgi.exe" .php` : '';
+  const php = value.php ? `\n    FcgidInitialEnv PHPRC "${runtimeRoot}/${value.php}"\n    FcgidWrapper "${runtimeRoot}/${value.php}/php-cgi.exe" .php\n    AddHandler fcgid-script .php` : '';
   return `<VirtualHost 127.0.0.1:${settings.apachePort}>\n    ServerName ${value.host}\n    DocumentRoot "${value.docroot.replaceAll('\\', '/')}"\n    <Directory "${value.docroot.replaceAll('\\', '/')}">\n        AllowOverride All\n        Require all granted\n    </Directory>${php}\n</VirtualHost>`;
 }
 

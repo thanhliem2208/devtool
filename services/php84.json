@@ -4,5 +4,14 @@
   "type": "runtime",
   "kind": "php",
   "exe": "bin/php84/php-cgi.exe",
-  "order": 1
+  "check": "bin/php84/php-cgi.exe",
+  "order": 1,
+  "postInstall": {
+    "templates": [
+      { "from": "templates/php.ini.tpl", "to": "bin/php84/php.ini" }
+    ],
+    "downloads": [
+      { "url": "https://curl.se/ca/cacert.pem", "to": "bin/php84/cacert.pem" }
+    ]
+  }
 }

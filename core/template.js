@@ -1,7 +1,7 @@
 function replaceString(value, variables) {
   return value.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, key) => {
     const result = key.split('.').reduce((current, part) => current == null ? undefined : current[part], variables);
-    return result == null ? '' : String(result);
+    return result == null ? '' : String(result).replaceAll('\\', '/');
   });
 }
 

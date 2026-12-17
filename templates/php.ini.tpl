@@ -1,0 +1,15 @@
+engine=On
+expose_php=Off
+cgi.fix_pathinfo=1
+date.timezone=Asia/Bangkok
+memory_limit=512M
+max_execution_time=300
+max_input_time=300
+upload_max_filesize=20M
+post_max_size=25M
+max_input_vars=5000
+display_errors=On
+log_errors=On
+error_log="{{logs}}/php-error.log"
+curl.cainfo="{{root}}/bin/{{phpRuntime}}/cacert.pem"
+openssl.cafile="{{root}}/bin/{{phpRuntime}}/cacert.pem"

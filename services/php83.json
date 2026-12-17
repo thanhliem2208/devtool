@@ -1,0 +1,17 @@
+{
+  "id": "php83",
+  "name": "PHP 8.3",
+  "type": "runtime",
+  "kind": "php",
+  "exe": "bin/php83/php-cgi.exe",
+  "check": "bin/php83/php-cgi.exe",
+  "order": 3,
+  "postInstall": {
+    "templates": [
+      { "from": "templates/php.ini.tpl", "to": "bin/php83/php.ini" }
+    ],
+    "downloads": [
+      { "url": "https://curl.se/ca/cacert.pem", "to": "bin/php83/cacert.pem" }
+    ]
+  }
+}

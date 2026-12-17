@@ -1,0 +1,9 @@
+{
+  "id": "mod_fcgid",
+  "name": "mod_fcgid",
+  "type": "runtime",
+  "kind": "apache-module",
+  "exe": "bin/mod_fcgid/mod_fcgid.so",
+  "check": "bin/mod_fcgid/mod_fcgid.so",
+  "order": 4
+}

@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { render } = require('./template');
 
 function safeId(id) {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid service id');
@@ -39,4 +40,23 @@ async function installZip(archive, destination, options = {}) {
   }
 }
 
-module.exports = { safeId, extractZip, installZip, findRoot };
+async function applyPostInstall(service, root, variables = {}) {
+  const context = { ...variables, root, bin: path.join(root, 'bin'), data: path.join(root, 'data'), runtime: path.join(root, 'runtime'), logs: path.join(root, 'logs'), www: path.join(root, 'www'), phpRuntime: service.id };
+  for (const item of service.postInstall?.templates ?? []) {
+    const source = path.resolve(root, item.from);
+    const destination = path.resolve(root, render(item.to, context));
+    if (!fs.existsSync(source)) throw new Error(`Template does not exist: ${item.from}`);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, render(fs.readFileSync(source, 'utf8'), context));
+  }
+  for (const item of service.postInstall?.downloads ?? []) {
+    const destination = path.resolve(root, render(item.to, context));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    const response = await fetch(render(item.url, context));
+    if (!response.ok) throw new Error(`Download failed: ${response.status} ${response.statusText}`);
+    fs.writeFileSync(destination, Buffer.from(await response.arrayBuffer()));
+  }
+  return context;
+}
+
+module.exports = { safeId, extractZip, installZip, findRoot, applyPostInstall };

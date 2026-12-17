@@ -5,7 +5,9 @@
   "description": "Portable local development environment manager",
   "main": "main.js",
   "scripts": {
-    "test": "node --test test/core.test.js test/manager.test.js",
+    "test": "node --test test/core.test.js test/manager.test.js test/phase2.test.js",
+    "dev:setup": "node scripts/dev-setup.js",
+    "dev:probe": "node scripts/dev-probe.js",
     "start": "electron ."
   },
   "devDependencies": {

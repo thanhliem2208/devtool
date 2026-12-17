@@ -3,9 +3,15 @@
   "name": "Apache",
   "type": "service",
   "category": "web",
-  "exe": "bin/apache/httpd.exe",
+  "exe": ["bin/apache/bin/httpd.exe", "bin/apache/Apache24/bin/httpd.exe", "bin/apache/httpd.exe"],
   "args": ["-f", "{{runtime}}/apache/httpd.conf"],
   "port": "{{apachePort}}",
+  "startTimeout": 15000,
+  "stopTimeout": 15000,
   "order": 20,
-  "requires": ["php"]
+  "requires": ["php"],
+  "templates": [
+    { "from": "templates/httpd.conf.tpl", "to": "runtime/apache/httpd.conf" },
+    { "from": "templates/www-index.php.tpl", "to": "www/index.php" }
+  ]
 }

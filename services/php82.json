@@ -1,0 +1,17 @@
+{
+  "id": "php82",
+  "name": "PHP 8.2",
+  "type": "runtime",
+  "kind": "php",
+  "exe": "bin/php82/php-cgi.exe",
+  "check": "bin/php82/php-cgi.exe",
+  "order": 2,
+  "postInstall": {
+    "templates": [
+      { "from": "templates/php.ini.tpl", "to": "bin/php82/php.ini" }
+    ],
+    "downloads": [
+      { "url": "https://curl.se/ca/cacert.pem", "to": "bin/php82/cacert.pem" }
+    ]
+  }
+}
