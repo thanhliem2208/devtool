@@ -1,4 +1,5 @@
 const list = document.querySelector('#service-list');
+const siteList = document.querySelector('#site-list');
 const notice = document.querySelector('#notice');
 const logSelect = document.querySelector('#logs-service');
 const settingsForm = document.querySelector('#settings-form');
@@ -10,6 +11,7 @@ let selectedInstall;
 let pending = false;
 let rowsSignature = '';
 let logSignature = '';
+let sitesSignature = '';
 
 function showNotice(message, error = false) {
   notice.hidden = !message;
@@ -58,6 +60,7 @@ function showView(name) {
     else item.removeAttribute('aria-current');
   });
   if (name === 'settings') fillSettings();
+  if (name === 'sites') renderSites();
   if (name === 'logs') loadLogs();
 }
 
@@ -94,12 +97,66 @@ function render(data) {
     if (selected) logSelect.value = selected;
   }
   document.querySelector('#registry-errors').textContent = data.registryErrors.map(error => error.file + ': ' + error.error).join('\n');
+  renderSites(data);
   updateControls();
+}
+
+function renderSites(data = currentState) {
+  if (!data || !siteList) return;
+  const sites = data.sites || [];
+  const runtimes = data.services.filter(item => item.kind === 'php');
+  document.querySelector('#sites-summary').textContent = sites.length + ' site · ' + (data.hosts || []).filter(item => item.status === 'ready').length + '/' + sites.length + ' hosts sẵn sàng';
+  document.querySelector('#sites-restart').hidden = !data.apacheNeedsRestart;
+  const error = document.querySelector('#sites-error');
+  error.textContent = [data.siteError, data.hostsError].filter(Boolean).join('\n'); error.hidden = !error.textContent;
+  document.querySelector('#sites-empty').hidden = !!sites.length || !!data.siteError;
+  document.querySelector('#sites-table-wrap').hidden = !sites.length;
+  const signature = JSON.stringify([sites, runtimes.map(item => [item.id, item.name, item.installed]), data.settings.phpRuntime, data.settings.apachePort]);
+  if (sitesSignature !== signature) {
+    sitesSignature = signature;
+  siteList.replaceChildren(...sites.map(site => {
+    const row = document.createElement('tr'); row.className = 'site-row'; row.dataset.name = site.name;
+    const content = document.createElement('td'); content.className = 'sites-table__cell';
+    const title = document.createElement('h3'); title.className = 'site-row__title'; title.textContent = site.name;
+    const meta = document.createElement('p'); meta.className = 'site-row__meta'; meta.textContent = site.type + ' · ' + site.host;
+    const status = document.createElement('p'); status.className = 'site-row__status';
+    content.append(title, meta, status);
+    const phpCell = document.createElement('td'); phpCell.className = 'sites-table__cell';
+    const php = document.createElement('select'); php.className = 'field-control'; php.setAttribute('aria-label', 'PHP cho ' + site.name);
+    const defaultOption = document.createElement('option'); defaultOption.className = 'field-option'; defaultOption.value = ''; defaultOption.textContent = 'Mặc định (' + data.settings.phpRuntime + ')'; php.append(defaultOption);
+    runtimes.forEach(runtime => { const option = document.createElement('option'); option.className = 'field-option'; option.value = runtime.id; option.textContent = runtime.name + (runtime.installed ? '' : ' · chưa cài'); option.disabled = !runtime.installed; php.append(option); });
+    if (site.phpOverride && !runtimes.some(item => item.id === site.phpOverride)) { const option = document.createElement('option'); option.className = 'field-option'; option.value = site.phpOverride; option.textContent = site.phpOverride + ' · không có manifest'; option.disabled = true; php.append(option); }
+    php.value = site.phpOverride;
+    phpCell.append(php);
+    const docrootCell = document.createElement('td'); docrootCell.className = 'sites-table__cell';
+    const docroot = document.createElement('input'); docroot.className = 'field-control'; docroot.value = site.docrootOverride; docroot.placeholder = 'Tự nhận diện'; docroot.setAttribute('aria-label', 'Document root cho ' + site.name);
+    const path = document.createElement('p'); path.className = 'site-row__path'; path.textContent = site.docroot;
+    docrootCell.append(docroot, path);
+    const actionsCell = document.createElement('td'); actionsCell.className = 'sites-table__cell';
+    const actions = document.createElement('div'); actions.className = 'site-row__actions';
+    const save = button('Lưu', () => { const value = { name: site.name, php: php.value, docroot: docroot.value.trim() }; mutate(() => window.api.setSite(value), 'Đã lưu cấu hình ' + site.name + '. Khởi động lại Apache nếu đang chạy.'); });
+    const open = button('Mở site', () => request(() => window.api.openUrl('http://' + site.host + ':' + data.settings.apachePort)));
+    const folder = button('Thư mục', () => request(() => window.api.openSite(site.name)));
+    actions.append(save, open, folder); actionsCell.append(actions); row.append(content, phpCell, docrootCell, actionsCell); return row;
+  }));
+  }
+  for (const row of siteList.children) {
+    const site = sites.find(item => item.name === row.dataset.name);
+    const status = data.hosts.find(item => item.host === site.host)?.status;
+    const warnings = [status === 'ready' ? 'Hosts sẵn sàng' : status === 'conflict' ? 'Hosts xung đột: kiểm tra dòng ngoài block MyStack' : 'Cần đồng bộ hosts'];
+    if (!runtimes.some(item => item.id === site.php && item.installed)) warnings.push('Chưa cài PHP: ' + site.php);
+    row.querySelector('.site-row__status').textContent = warnings.join(' · ');
+    row.querySelector('.site-row__status').classList.toggle('site-row__status--warning', status !== 'ready' || warnings.length > 1);
+  }
 }
 
 function updateControls() {
   const disabled = pending || currentState?.busy;
-  for (const id of ['start-all', 'stop-all', 'save-settings']) document.getElementById(id).disabled = !!disabled;
+  for (const id of ['start-all', 'stop-all', 'save-settings', 'sync-hosts']) document.getElementById(id).disabled = !!disabled;
+  const apache = currentState?.services.find(item => item.id === 'apache');
+  document.querySelector('#restart-apache').disabled = !!disabled || !apache?.installed || !!currentState?.siteError;
+  document.querySelector('#restart-apache').textContent = apache?.state === 'running' ? 'Khởi động lại Apache' : 'Khởi động Apache';
+  siteList.querySelectorAll('.field-control, .service-row__action').forEach(element => { element.disabled = !!disabled; });
 }
 
 function fillSettings() {
@@ -134,6 +191,9 @@ async function install(url) {
 document.querySelectorAll('.app-nav__button').forEach(item => item.addEventListener('click', () => showView(item.dataset.view)));
 document.querySelector('#start-all').addEventListener('click', () => mutate(() => window.api.startAll(), 'Đã chạy các dịch vụ.'));
 document.querySelector('#stop-all').addEventListener('click', () => mutate(() => window.api.stopAll(), 'Đã dừng các dịch vụ.'));
+document.querySelector('#sync-hosts').addEventListener('click', () => mutate(() => window.api.syncHosts(), 'Đã đồng bộ hosts.'));
+document.querySelector('#restart-apache').addEventListener('click', () => mutate(() => window.api.restart('apache'), 'Đã khởi động lại Apache.'));
+document.querySelector('#open-www').addEventListener('click', () => request(() => window.api.openPath('www')));
 document.querySelector('#refresh-logs').addEventListener('click', loadLogs);
 logSelect.addEventListener('change', loadLogs);
 document.querySelector('#open-logs').addEventListener('click', () => request(() => window.api.openPath('logs')));

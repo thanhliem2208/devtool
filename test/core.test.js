@@ -53,6 +53,20 @@ test('vhosts render PHP wrapper and update hosts block', () => {
   assert.match(vhosts.updateHosts('127.0.0.1 localhost\n', [site]), /demo\.test/);
 });
 
+test('sites persist PHP and document root overrides safely', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mystack-sites-'));
+  const www = path.join(root, 'www');
+  fs.mkdirSync(path.join(www, 'demo', 'public'), { recursive: true });
+  fs.writeFileSync(path.join(www, 'demo', 'public', 'index.php'), '<?php');
+  const file = path.join(root, 'sites.json');
+  const runtimes = new Map([['php83', { kind: 'php' }]]);
+  sites.set(file, www, { tld: 'test', phpRuntime: 'php83' }, runtimes, { name: 'demo', php: 'php83', docroot: 'public' });
+  const result = sites.load(file, www, 'test', 'php83');
+  assert.equal(result[0].php, 'php83');
+  assert.equal(result[0].docroot, path.join(www, 'demo', 'public'));
+  assert.throws(() => sites.set(file, www, { tld: 'test', phpRuntime: 'php83' }, runtimes, { name: 'demo', docroot: '..' }), /Document root/);
+});
+
 test('netstat parser extracts listening TCP ports', () => {
   const result = ports.parseNetstat('  TCP    127.0.0.1:8080    0.0.0.0:0    LISTENING    1234\n');
   assert.deepEqual(result, [{ port: 8080, pid: 1234 }]);

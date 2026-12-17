@@ -13,6 +13,7 @@
     <div class="app-brand"><span class="app-brand__mark">M</span><span class="app-brand__name">MyStack</span></div>
     <nav class="app-nav" aria-label="Điều hướng chính">
       <button class="app-nav__button app-nav__button--active" data-view="services" aria-current="page" type="button">Dịch vụ</button>
+      <button class="app-nav__button" data-view="sites" type="button">Sites</button>
       <button class="app-nav__button" data-view="logs" type="button">Nhật ký</button>
       <button class="app-nav__button" data-view="settings" type="button">Cài đặt</button>
     </nav>
@@ -30,6 +31,20 @@
       <div class="service-list" id="service-list"></div>
       <div class="install-progress" id="install-progress" hidden><label class="field-label" for="progress-bar" id="progress-label">Đang cài đặt…</label><progress class="install-progress__bar" id="progress-bar" max="100"></progress></div>
     </section>
+    <section class="app-view" id="view-sites" aria-labelledby="sites-title" hidden>
+      <div class="section-heading"><h2 class="section-heading__title" id="sites-title">Sites trong www</h2><p class="section-heading__desc" id="sites-summary">Đang tải danh sách site…</p></div>
+      <div class="sites-toolbar"><button class="action-button action-button--primary" id="sync-hosts" type="button">Đồng bộ hosts</button><button class="action-button" id="restart-apache" type="button">Khởi động lại Apache</button><button class="action-button" id="open-www" type="button">Mở thư mục www</button></div>
+      <p class="section-heading__desc">Thêm, xóa hoặc đổi tên thư mục trong www để cập nhật danh sách. Đồng bộ hosts sẽ yêu cầu quyền quản trị Windows.</p>
+      <p class="notice" id="sites-restart" role="status" hidden>Cấu hình site đã thay đổi. Khởi động lại Apache để áp dụng.</p>
+      <p class="notice notice--error" id="sites-error" role="status" hidden></p>
+      <p class="sites-empty" id="sites-empty" hidden>Chưa có site. Thêm thư mục dự án vào www, ví dụ www/demo/index.php. Tên thư mục dùng chữ thường, số và dấu gạch ngang.</p>
+      <div class="sites-table-wrap" id="sites-table-wrap" tabindex="0" role="region" aria-label="Bảng cấu hình sites">
+        <table class="sites-table">
+          <thead class="sites-table__head"><tr class="sites-table__heading"><th class="sites-table__header" scope="col">Site / Hosts</th><th class="sites-table__header" scope="col">PHP</th><th class="sites-table__header" scope="col">Document root</th><th class="sites-table__header" scope="col">Thao tác</th></tr></thead>
+          <tbody class="sites-table__body" id="site-list"></tbody>
+        </table>
+      </div>
+    </section>
     <section class="app-view" id="view-logs" aria-labelledby="logs-title" hidden>
       <div class="section-heading"><h2 class="section-heading__title" id="logs-title">Nhật ký dịch vụ</h2><p class="section-heading__desc">100 dòng gần nhất, tự cập nhật khi mở màn hình này.</p></div>
       <div class="logs-toolbar"><label class="field-label" for="logs-service">Thành phần<select class="field-control" id="logs-service"></select></label><button class="action-button" id="refresh-logs" type="button">Tải lại</button><button class="action-button" id="open-logs" type="button">Mở thư mục log</button></div>
@@ -40,7 +55,7 @@
       <form class="settings-form" id="settings-form">
         <label class="field-label" for="apache-port">Cổng Apache<input class="field-control" id="apache-port" name="apachePort" type="number" min="1024" max="65535" required></label>
         <label class="field-label" for="mysql-port">Cổng MariaDB<input class="field-control" id="mysql-port" name="mysqlPort" type="number" min="1024" max="65535" required></label>
-        <label class="field-label" for="site-tld">Đuôi domain<input class="field-control" id="site-tld" name="tld" pattern="[a-z0-9-]+" required></label>
+        <label class="field-label" for="site-tld">Đuôi domain<input class="field-control" id="site-tld" name="tld" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="63" required></label>
         <label class="field-label" for="php-runtime">PHP mặc định<select class="field-control" id="php-runtime" name="phpRuntime"></select></label>
         <label class="field-check"><input class="field-check__input" id="close-to-tray" name="closeToTray" type="checkbox"> Thu nhỏ xuống khay khi đóng cửa sổ</label>
         <label class="field-check"><input class="field-check__input" id="start-minimized" name="startMinimized" type="checkbox"> Khởi động thu nhỏ</label>

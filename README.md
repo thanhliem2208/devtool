@@ -4,7 +4,7 @@ MyStack là ứng dụng quản lý môi trường phát triển local portable 
 
 ## Tiến độ hiện tại
 
-Cập nhật lần cuối: 16/12/2026.
+Cập nhật lần cuối: 17/12/2026.
 
 | Giai đoạn | Trạng thái | Nội dung đã có |
 |---|---|---|
@@ -12,7 +12,7 @@ Cập nhật lần cuối: 16/12/2026.
 | Giai đoạn 1: Lõi vận hành | Hoàn thành phần lõi | Quản lý tiến trình, trạng thái dịch vụ, logger, kiểm tra cổng, registry manifest, settings, template, installer ZIP, quét site, virtual host và test Node thuần |
 | Giai đoạn 2: Manifest và chạy dịch vụ thật | Hoàn thành phần mã và kiểm tra tự động | Có manifest Apache/mod_fcgid, PHP 8.2/8.3/8.4, MariaDB; template cấu hình, script `dev:setup`; cần chạy checklist với binary ZIP trên Windows thật |
 | Giai đoạn 3: Electron và giao diện cơ bản | Hoàn thành phần mã và kiểm tra tự động | Single instance, tray, IPC có kiểm tra sender/tham số, thoát sạch, màn hình Dịch vụ/Nhật ký/Cài đặt và cài ZIP |
-| Giai đoạn 4: Sites, PHP riêng, hosts | Có lõi, chưa có UI đầy đủ | Đã có phát hiện site và sinh vhost; chưa hoàn thiện màn hình Sites và đồng bộ hosts qua giao diện |
+| Giai đoạn 4: Sites, PHP riêng, hosts | Hoàn thành mã nguồn và kiểm chứng Apache/PHP thật | Bảng Sites, PHP riêng, document root, mở site/thư mục, cảnh báo hosts, đồng bộ qua UAC và nhắc khởi động lại Apache; còn nghiệm thu UAC qua giao diện trên Windows sạch |
 | Giai đoạn 5: Công cụ và terminal | Chưa làm | Chưa có phpMyAdmin, Mailpit, Composer, Node.js portable và terminal theo site |
 | Giai đoạn 6: Database | Có lõi, chưa có UI | Đã có kiểm tra tên DB và API list/create/drop/backup/restore; chưa có màn hình Database |
 | Giai đoạn 7: HTTPS cục bộ | Chưa làm | Chưa có CA, chứng chỉ site và SSL vhost |
@@ -21,7 +21,9 @@ Cập nhật lần cuối: 16/12/2026.
 
 ## Đang chuẩn bị triển khai
 
-Giai đoạn 3 đã hoàn tất phần mã nguồn. Bước tiếp theo là Giai đoạn 4: Sites, PHP riêng từng site và đồng bộ file hosts.
+Giai đoạn 4 đã có đầy đủ mã nguồn. Bước tiếp theo là nghiệm thu UAC và giao diện trên Windows sạch, rồi triển khai Giai đoạn 5.
+
+Trong Sites, thêm dự án bằng cách tạo thư mục trong `www/`. Ứng dụng tự nhận diện Laravel, WordPress và PHP, tự chọn `public/` khi có `public/index.php`. Chọn PHP hoặc nhập document root tương đối, bấm Lưu rồi khởi động lại Apache. Chọn “Mặc định” hoặc để trống document root để quay lại cấu hình tự động. Khi thêm/xóa/đổi tên site hoặc đổi đuôi domain, bấm Đồng bộ hosts và chấp nhận UAC. Các dòng ngoài block MyStack được giữ nguyên; domain xung đột được cảnh báo.
 
 Để kiểm chứng binary thật của Giai đoạn 2 trên Windows:
 
@@ -38,10 +40,11 @@ npm test
 node scripts/dev-check.js
 npm run dev:setup
 npm run dev:probe
+npm run dev:sites
 npm start
 ```
 
-`npm test` hiện có 15 kiểm thử Node thuần. `npm run dev:probe` khởi động Apache, gọi trang kiểm tra qua HTTP và dừng dịch vụ sạch; nếu MariaDB chưa có binary, lệnh ghi rõ trạng thái bỏ qua. `npm start` mở giao diện Electron với Dịch vụ, Nhật ký, Cài đặt, tray và cài ZIP; các binary Apache, PHP và MariaDB không được đóng gói sẵn.
+`npm test` hiện có 21 kiểm thử, gồm kiểm tra ghi hosts bằng PowerShell trên file tạm, không sửa hosts hệ thống. `npm run dev:sites` dùng Apache, PHP 8.3/8.4 đã cài để kiểm chứng hai PHP riêng, đổi PHP sau khi restart và đường dẫn tiếng Việt có dấu cách; dữ liệu probe được cách ly và dọn sau khi chạy. `npm run dev:probe` kiểm tra Apache và MariaDB nếu đã cài. `npm start` mở giao diện Electron với Dịch vụ, Sites, Nhật ký, Cài đặt, tray và cài ZIP; các binary không được đóng gói sẵn.
 
 ## Cấu trúc chính
 

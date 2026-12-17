@@ -518,10 +518,14 @@ Menu: Mở MyStack · Chạy tất cả · Dừng tất cả · Thoát. Biểu t
 
 | Việc | File |
 |------|------|
-| Màn hình Sites: bảng, ô chọn PHP, mở site/thư mục, nút đồng bộ hosts, nút khởi động lại Apache | `ui/views/sites.js` |
+| Màn hình Sites: bảng, ô chọn PHP, mở site/thư mục, nút đồng bộ hosts, nút khởi động lại Apache | `ui/index.html`, `ui/app.js` |
 | Lưu cấu hình site, sinh lại vhost khi đổi | `core/sites.js`, `core/vhosts.js` |
 | Phát hiện loại site (Laravel/WordPress/PHP) và `docroot` | `core/sites.js` |
 | Kiểm tra hosts đã đủ chưa, cảnh báo site chưa có trong hosts | `core/vhosts.js`, UI |
+
+**Cập nhật 17/12/2026:** Đã triển khai các hạng mục trên trong cấu trúc UI hiện có; thêm `core/hosts.js` cho UAC. `npm test` qua 21/21 kiểm thử, gồm PowerShell trên hosts tạm và kiểm tra đường dẫn/namespace đầu vào. `npm run dev:sites` đã kiểm chứng Apache thật: hai site trả PHP 8.3.14 và 8.4.28; đổi site đầu sang 8.4 rồi restart trả 8.4.28, `localhost` vẫn đúng. Probe chạy trong đường dẫn có dấu cách và tiếng Việt, dọn tiến trình và dữ liệu sau khi chạy. Wrapper mod_fcgid đã được sửa quoting cho đường dẫn có dấu cách.
+
+**Còn nghiệm thu thủ công:** chấp nhận/hủy UAC trong Electron, mở site/thư mục bằng nút, thử route `.htaccess` của dự án Laravel thật và toàn bộ kịch bản MVP bên dưới trên Windows sạch (máy hiện tại chưa cài MariaDB).
 
 **Nghiệm thu MVP (kịch bản đầu-cuối trên Windows sạch):**
 1. Giải nén app, mở `MyStack.exe`.
@@ -775,7 +779,7 @@ Một tính năng được coi là xong khi **tất cả** đều đạt:
 | `services/apache.json`, `mod_fcgid.json`, `php82/83/84.json`, `mariadb.json` | 2 | Chưa viết |
 | `templates/httpd.conf.tpl`, `php.ini.tpl`, `my.ini.tpl`, `www-index.php.tpl` | 2 | Chưa viết |
 | `main.js`, `preload.js`, `ui/*` (cơ bản) | 3 | Chưa viết |
-| `ui/views/sites.js` | 4 | Chưa viết |
+| `ui/index.html`, `ui/app.js`, `core/sites.js`, `core/vhosts.js`, `core/hosts.js` | 4 | Xong mã nguồn, 21 test và probe Apache/PHP thật; còn nghiệm thu UAC/giao diện trên Windows sạch |
 | `services/phpmyadmin.json`, `mailpit.json`, `composer.json`, `nodejs.json`, `core/terminal.js`, `ui/views/tools.js` | 5 | Chưa viết |
 | `core/database.js`, `ui/views/databases.js` | 6 | Chưa viết |
 | `core/ssl.js`, `templates/ssl/openssl.cnf.tpl` | 7 | Chưa viết |

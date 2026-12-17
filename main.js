@@ -3,14 +3,18 @@ const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, ipcMain, shell, Menu, Tray, dialog } = require('electron');
 const { createPaths } = require('./core/paths');
-const { load: loadSettings, save: saveSettings } = require('./core/settings');
+const { load: loadSettings, save: saveSettings, validate: validateSettings } = require('./core/settings');
 const { load: loadRegistry } = require('./core/registry');
 const { ServiceManager, resolveCommand } = require('./core/manager');
 const { installZip, applyPostInstall, downloadArchive } = require('./core/installer');
 const { isRecord, validateServiceId, validateUrl, validateLogRequest } = require('./core/electron');
+const sites = require('./core/sites');
+const vhosts = require('./core/vhosts');
+const { syncHosts } = require('./core/hosts');
 
 const root = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirname(process.execPath) : __dirname);
 const paths = createPaths(root);
+const hostsPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts');
 const pageUrl = pathToFileURL(path.join(__dirname, 'ui', 'index.html')).href;
 let settings, registry, services, manager, windowInstance, tray, timer;
 let quitting = false;
@@ -18,7 +22,15 @@ let quitReady = false;
 let busy = false;
 
 function state() {
-  return { settings, busy, services: registry.services.map(service => ({
+  let siteData = [], hosts = [], siteError = '', hostsError = '', apacheNeedsRestart = false;
+  try {
+    siteData = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+    const desired = vhosts.renderVhosts([{ name: 'localhost', host: 'localhost', docroot: paths.www, php: settings.phpRuntime }, ...siteData], settings, paths.bin) + '\n';
+    apacheNeedsRestart = manager.state('apache') === 'running' && manager.apacheConfig !== desired;
+  } catch (error) { siteError = error.message; }
+  try { hosts = vhosts.hostsStatus(fs.readFileSync(hostsPath, 'utf8'), siteData); }
+  catch (error) { hostsError = 'Không đọc được file hosts: ' + error.message; }
+  return { settings, busy, sites: siteData, hosts, siteError, hostsError, apacheNeedsRestart, services: registry.services.map(service => ({
     id: service.id, name: service.name || service.id, type: service.type || 'service', kind: service.kind,
     state: manager.state(service.id), installed: fs.existsSync(resolveCommand(service, settings, root).exe)
   })), registryErrors: registry.errors };
@@ -35,6 +47,9 @@ async function startAll() {
     try { await manager.start(service.id); } catch (error) { errors.push(error.message); }
   }
   if (errors.length) throw new Error(errors.join('\n'));
+}
+function regenerateVhosts() {
+  return vhosts.writeVhosts(paths, settings, services).sites;
 }
 function respond(handler) {
   return async (event, value) => {
@@ -88,13 +103,39 @@ function registerIpc() {
     if (manager.children.size) throw new Error('Dừng dịch vụ trước khi đổi cài đặt.');
     const next = { ...settings, ...value };
     if (services.get(next.phpRuntime)?.kind !== 'php') throw new Error('Chọn phiên bản PHP đã đăng ký.');
+    validateSettings(next);
+    vhosts.writeVhosts(paths, next, services);
     Object.assign(settings, saveSettings(paths.settings, next));
     return settings;
+  })));
+  ipcMain.handle('sites:list', respond(() => state().sites));
+  ipcMain.handle('sites:set', respond(value => exclusive(() => {
+    const php = value?.php || settings.phpRuntime;
+    const runtime = services.get(php);
+    if (runtime?.kind !== 'php' || !fs.existsSync(resolveCommand(runtime, settings, root).exe)) throw new Error('Cài PHP được chọn trong Dịch vụ trước khi lưu site.');
+    const result = sites.set(paths.sites, paths.www, settings, services, value);
+    regenerateVhosts(); return result;
+  })));
+  ipcMain.handle('hosts:sync', respond(() => exclusive(async () => {
+    const siteData = regenerateVhosts();
+    const current = fs.readFileSync(hostsPath, 'utf8');
+    vhosts.updateHosts(current, siteData);
+    await syncHosts(hostsPath, vhosts.hostsBlock(siteData));
+    const status = vhosts.hostsStatus(fs.readFileSync(hostsPath, 'utf8'), siteData);
+    if (status.some(item => item.status !== 'ready')) throw new Error('Đã cập nhật block MyStack nhưng có domain trùng ngoài block. Hãy sửa các dòng hosts xung đột.');
+    return status;
   })));
   ipcMain.handle('open:url', respond(url => shell.openExternal(validateUrl(url))));
   ipcMain.handle('open:path', respond(key => {
     if (!['root', 'logs', 'www', 'downloads'].includes(key)) throw new Error('Unknown folder');
     return shell.openPath(paths[key]);
+  }));
+  ipcMain.handle('open:site', respond(name => {
+    if (typeof name !== 'string' || !sites.validName(name)) throw new Error('Tên site không hợp lệ.');
+    const site = sites.scanSites(paths.www, settings.tld).find(item => item.name === name);
+    if (!site) throw new Error('Không tìm thấy site.');
+    const error = shell.openPath(site.directory);
+    return error.then(message => { if (message) throw new Error(message); });
   }));
   ipcMain.handle('quit', respond(() => { app.quit(); }));
 }

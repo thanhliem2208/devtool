@@ -27,13 +27,14 @@ DocumentRoot "{{www}}"
 </Directory>
 DirectoryIndex index.php index.html
 AddHandler fcgid-script .php
-FcgidWrapper "{{root}}/bin/{{phpRuntime}}/php-cgi.exe" .php
+FcgidWrapper "\"{{root}}/bin/{{phpRuntime}}/php-cgi.exe\"" .php
 FcgidInitialEnv PHPRC "{{root}}/bin/{{phpRuntime}}"
 FcgidInitialEnv PHP_FCGI_MAX_REQUESTS 1000
+FcgidMaxRequestsPerProcess 1000
 FcgidMaxRequestLen 1073741824
 FcgidIOTimeout 300
 FcgidBusyTimeout 300
-FcgidConnectTimeout 30
+FcgidConnectTimeout 300
 FcgidPassHeader Authorization
 EnableSendfile Off
 EnableMMAP Off
@@ -41,3 +42,4 @@ AcceptFilter http none
 <IfModule mod_rewrite.c>
     RewriteEngine On
 </IfModule>
+IncludeOptional "{{runtime}}/apache/vhosts.conf"

@@ -2,28 +2,66 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function validName(name) {
-  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name);
+  return typeof name === 'string' && name.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name);
+}
+
+function inside(parent, target) {
+  const relative = path.relative(fs.realpathSync(parent), fs.realpathSync(target));
+  return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
+}
+
+function resolveDocroot(directory, value) {
+  if (typeof value !== 'string' || /[\x00-\x1f"<>]/.test(value) || path.isAbsolute(value) || path.win32.isAbsolute(value)) throw new Error('Document root phải là thư mục con tương đối của site.');
+  const target = path.resolve(directory, value || '.');
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory() || !inside(directory, target)) throw new Error('Document root không tồn tại hoặc nằm ngoài thư mục site.');
+  return target;
 }
 
 function scanSites(www, tld = 'test') {
   if (!fs.existsSync(www)) return [];
-  return fs.readdirSync(www, { withFileTypes: true }).filter(entry => entry.isDirectory() && validName(entry.name)).map(entry => {
+  if (!validName(tld)) throw new Error('Đuôi domain không hợp lệ.');
+  return fs.readdirSync(www, { withFileTypes: true }).filter(entry => entry.isDirectory() && validName(entry.name) && inside(www, path.join(www, entry.name))).map(entry => {
     const directory = path.join(www, entry.name);
     const docroot = fs.existsSync(path.join(directory, 'public', 'index.php')) ? path.join(directory, 'public') : directory;
-    return { name: entry.name, host: `${entry.name}.${tld}`, directory, docroot, type: fs.existsSync(path.join(directory, 'artisan')) ? 'laravel' : fs.existsSync(path.join(directory, 'wp-config.php')) ? 'wordpress' : 'php' };
+    return { name: entry.name, host: `${entry.name}.${tld}`, directory, docroot, type: fs.existsSync(path.join(directory, 'artisan')) ? 'laravel' : fs.existsSync(path.join(directory, 'wp-config.php')) || fs.existsSync(path.join(directory, 'wp-load.php')) ? 'wordpress' : 'php' };
   });
 }
 
-function load(file, www, tld) {
+function load(file, www, tld, defaultPhp) {
   const configured = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  if (!configured || typeof configured !== 'object' || Array.isArray(configured)) throw new Error('Cấu hình sites.json phải là object.');
   const scanned = scanSites(www, tld);
-  return scanned.map(site => ({ ...site, ...(configured[site.name] ?? {}) }));
+  return scanned.map(site => {
+    const value = Object.hasOwn(configured, site.name) ? configured[site.name] : {};
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Cấu hình site không hợp lệ: ' + site.name);
+    if (value.php !== undefined && (typeof value.php !== 'string' || !/^[a-zA-Z0-9_-]*$/.test(value.php))) throw new Error('PHP runtime không hợp lệ cho site ' + site.name);
+    return { ...site, php: value.php || defaultPhp, phpOverride: value.php || '', docrootOverride: value.docroot || '', docroot: value.docroot ? resolveDocroot(site.directory, value.docroot) : resolveDocroot(site.directory, path.relative(site.directory, site.docroot)) };
+  });
 }
 
 function save(file, sites) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(sites, null, 2)}\n`);
+  const temporary = file + '.tmp';
+  try { fs.writeFileSync(temporary, `${JSON.stringify(sites, null, 2)}\n`); fs.renameSync(temporary, file); }
+  finally { fs.rmSync(temporary, { force: true }); }
   return sites;
 }
 
-module.exports = { validName, scanSites, load, save };
+function set(file, www, settings, services, value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['name', 'php', 'docroot'].includes(key))) throw new Error('Cấu hình site không hợp lệ.');
+  const site = scanSites(www, settings.tld).find(item => item.name === value.name);
+  if (!site) throw new Error('Không tìm thấy site trong www/.');
+  if (value.php !== undefined && value.php !== '' && (typeof value.php !== 'string' || services.get(value.php)?.kind !== 'php')) throw new Error('Chọn PHP đã đăng ký.');
+  if (value.docroot !== undefined) resolveDocroot(site.directory, value.docroot);
+  const configured = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  if (!configured || typeof configured !== 'object' || Array.isArray(configured)) throw new Error('Cấu hình sites.json phải là object.');
+  const next = { ...(Object.hasOwn(configured, site.name) ? configured[site.name] : {}) };
+  for (const key of ['php', 'docroot']) if (value[key] !== undefined) { if (value[key]) next[key] = value[key]; else delete next[key]; }
+  Object.defineProperty(configured, site.name, { value: next, enumerable: true, configurable: true, writable: true });
+  const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  save(file, configured);
+  try { return load(file, www, settings.tld, settings.phpRuntime); }
+  catch (error) { if (previous === null) fs.rmSync(file); else fs.writeFileSync(file, previous); throw error; }
+}
+
+module.exports = { validName, scanSites, load, save, set, resolveDocroot };

@@ -1,14 +1,27 @@
 const fs = require('node:fs');
+const path = require('node:path');
+const { validName, load } = require('./sites');
+
+function validHost(host) {
+  return typeof host === 'string' && host.length <= 253 && host.split('.').every(validName);
+}
+
+function configPath(value) {
+  if (typeof value !== 'string' || /[\x00-\x1f"<>]/.test(value)) throw new Error('Đường dẫn cấu hình Apache không hợp lệ.');
+  return value.replaceAll('\\', '/');
+}
 
 function normalizeSite(site) {
   if (!site.name || !site.host || !site.docroot) throw new Error('site requires name, host, and docroot');
+  if (!validHost(site.host) || (site.php && !/^[a-zA-Z0-9_-]+$/.test(site.php))) throw new Error('Domain hoặc PHP runtime không hợp lệ.');
   return site;
 }
 
 function renderVhost(site, settings, runtimeRoot) {
   const value = normalizeSite(site);
-  const php = value.php ? `\n    FcgidInitialEnv PHPRC "${runtimeRoot}/${value.php}"\n    FcgidWrapper "${runtimeRoot}/${value.php}/php-cgi.exe" .php\n    AddHandler fcgid-script .php` : '';
-  return `<VirtualHost 127.0.0.1:${settings.apachePort}>\n    ServerName ${value.host}\n    DocumentRoot "${value.docroot.replaceAll('\\', '/')}"\n    <Directory "${value.docroot.replaceAll('\\', '/')}">\n        AllowOverride All\n        Require all granted\n    </Directory>${php}\n</VirtualHost>`;
+  if (!Number.isInteger(settings.apachePort) || settings.apachePort < 1024 || settings.apachePort > 65535) throw new Error('Cổng Apache không hợp lệ.');
+  const php = value.php ? `\n    FcgidInitialEnv PHPRC "${configPath(runtimeRoot)}/${value.php}"\n    FcgidWrapper "\\"${configPath(runtimeRoot)}/${value.php}/php-cgi.exe\\"" .php\n    AddHandler fcgid-script .php` : '';
+  return `<VirtualHost 127.0.0.1:${settings.apachePort}>\n    ServerName ${value.host}\n    DocumentRoot "${configPath(value.docroot)}"\n    <Directory "${configPath(value.docroot)}">\n        Options Indexes FollowSymLinks ExecCGI\n        AllowOverride All\n        Require all granted\n    </Directory>${php}\n</VirtualHost>`;
 }
 
 function renderVhosts(sites, settings, runtimeRoot) {
@@ -16,13 +29,47 @@ function renderVhosts(sites, settings, runtimeRoot) {
 }
 
 function hostsBlock(sites, address = '127.0.0.1') {
-  return [`# >>> MyStack`, ...sites.map(site => `${address} ${site.host}`), '# <<< MyStack'].join('\n');
+  if (!['127.0.0.1', '::1'].includes(address) || sites.some(site => !validHost(site.host))) throw new Error('Hosts không hợp lệ.');
+  return [`# >>> MyStack`, ...[...new Set(sites.map(site => site.host))].map(host => `${address} ${host}`), '# <<< MyStack'].join('\n');
 }
 
 function updateHosts(content, sites, address = '127.0.0.1') {
-  const block = hostsBlock(sites, address);
-  const pattern = /# >>> MyStack[\s\S]*?# <<< MyStack/g;
-  return pattern.test(content) ? content.replace(pattern, block) : `${content.replace(/[\r\n]*$/, '')}\n${block}\n`;
+  const newline = content.includes('\r\n') ? '\r\n' : '\n';
+  const block = hostsBlock(sites, address).replaceAll('\n', newline);
+  const pattern = /^# >>> MyStack\r?\n[\s\S]*?^# <<< MyStack(?=\r?$)/gm;
+  const remaining = content.replace(pattern, '');
+  if (/^# (?:>>>|<<<) MyStack\r?$/m.test(remaining)) throw new Error('Block MyStack trong hosts không đầy đủ. Hãy sửa dấu phân cách trước khi đồng bộ.');
+  let found = false;
+  const updated = content.replace(pattern, () => { if (found) return ''; found = true; return block; });
+  return found ? updated : content + (content && !content.endsWith('\n') ? newline : '') + block + newline;
 }
 
-module.exports = { renderVhost, renderVhosts, hostsBlock, updateHosts };
+function hostsStatus(content, sites) {
+  const records = new Map();
+  for (const line of content.split(/\r?\n/)) {
+    const [address, ...names] = line.split('#')[0].trim().toLowerCase().split(/\s+/);
+    for (const name of names) {
+      if (!records.has(name)) records.set(name, new Set());
+      records.get(name).add(address);
+    }
+  }
+  return sites.map(site => ({ host: site.host, status: !records.has(site.host) ? 'missing' : [...records.get(site.host)].every(address => ['127.0.0.1', '::1'].includes(address)) ? 'ready' : 'conflict' }));
+}
+
+function writeVhosts(paths, settings, services) {
+  if (services.get(settings.phpRuntime)?.kind !== 'php') throw new Error('PHP mặc định chưa được đăng ký.');
+  const sites = load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+  for (const site of sites) if (services.get(site.php)?.kind !== 'php') throw new Error('PHP chưa được đăng ký cho site ' + site.name);
+  const content = renderVhosts([{ name: 'localhost', host: 'localhost', docroot: paths.www, php: settings.phpRuntime }, ...sites], settings, paths.bin) + '\n';
+  const file = path.join(paths.runtime, 'apache', 'vhosts.conf');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  if (previous !== content) {
+    const temporary = file + '.tmp';
+    try { fs.writeFileSync(temporary, content); fs.renameSync(temporary, file); }
+    finally { fs.rmSync(temporary, { force: true }); }
+  }
+  return { sites, content };
+}
+
+module.exports = { renderVhost, renderVhosts, hostsBlock, updateHosts, hostsStatus, writeVhosts, validHost };

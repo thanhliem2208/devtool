@@ -4,6 +4,7 @@ const { spawn, execFile } = require('node:child_process');
 const { waitForPort, checkPort } = require('./ports');
 const { createLogger } = require('./logger');
 const { render } = require('./template');
+const { writeVhosts } = require('./vhosts');
 
 class ServiceManager {
   constructor(options) {
@@ -28,6 +29,7 @@ class ServiceManager {
     this.loggers.set(id, logger);
     try {
       const context = { ...this.variables, ...variables, root: this.paths.root, data: this.paths.data, runtime: this.paths.runtime, logs: this.paths.logs, bin: this.paths.bin, www: this.paths.www };
+      const apacheConfig = id === 'apache' ? writeVhosts(this.paths, context, this.services instanceof Map ? this.services : new Map(this.services.map(item => [item.id, item]))).content : null;
       if (service.port && !await checkPort(Number(replaceValue(service.port, context)))) throw new Error(`Cổng ${replaceValue(service.port, context)} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);
       prepareTemplates(service.templates, context, this.paths.root);
       if (service.init && !fs.existsSync(path.join(this.paths.data, id, '.initialized'))) {
@@ -50,6 +52,7 @@ class ServiceManager {
       else await new Promise(resolve => setTimeout(resolve, service.settleMs ?? 100));
       if (child.exitCode !== null) throw new Error(`${id} exited before startup`);
       this.states.set(id, 'running');
+      if (id === 'apache') this.apacheConfig = apacheConfig;
       return this.state(id);
     } catch (error) {
       await this.stop(id).catch(() => {});

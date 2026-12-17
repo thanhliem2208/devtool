@@ -28,7 +28,19 @@
 .section-heading { margin-bottom: 16px; }
 .section-heading__title { margin: 0 0 4px; font-size: clamp(18px, 2vw, 22px); }
 .service-list { display: grid; gap: 8px; max-width: 1080px; }
+.sites-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
 .service-row { display: flex; gap: 14px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 17px 18px; background: var(--panel); }
+.sites-table-wrap { max-width: 100%; overflow-x: auto; margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.sites-table { width: 100%; border-collapse: collapse; }
+.sites-table__header { padding: 14px 16px; text-align: left; color: var(--muted); background: #f8fafc; font-size: clamp(12px, 1.2vw, 14px); }
+.sites-table__cell { border-top: 1px solid var(--line); padding: 16px; vertical-align: top; }
+.site-row__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.site-row__path { max-width: 240px; margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; font-size: clamp(11px, 1vw, 13px); }
+.site-row__status { margin: 6px 0 0; color: var(--success); font-size: clamp(12px, 1.2vw, 14px); }
+.site-row__status--warning { color: #b45309; }
+.sites-empty { margin-top: 16px; padding: 20px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); }
+.site-row__title { margin: 0 0 3px; font-size: clamp(15px, 1.5vw, 17px); }
+.site-row__meta { margin: 0; color: var(--muted); font-size: clamp(12px, 1.2vw, 14px); }
 .service-row__status { flex: 0 0 auto; border-radius: 50%; padding: 5px; background: #98a2b3; }
 .service-row__status--running { background: var(--success); }
 .service-row__status--error { background: var(--danger); }
