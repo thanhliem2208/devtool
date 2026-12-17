@@ -26,7 +26,7 @@ test('electron IPC validators reject untrusted values', () => {
 test('settings reject unknown fields, boolean strings and conflicting ports', () => {
   assert.throws(() => settings.validate({ ...settings.defaults, closeToTray: 'false' }), /boolean/);
   assert.throws(() => settings.validate({ ...settings.defaults, unexpected: true }), /Unknown/);
-  assert.throws(() => settings.validate({ ...settings.defaults, mysqlPort: 8080 }), /cổng/);
+  assert.throws(() => settings.validate({ ...settings.defaults, mysqlPort: settings.defaults.apachePort }), /cổng/);
 });
 
 test('manager rejects busy ports and missing binaries without leaving children', async t => {

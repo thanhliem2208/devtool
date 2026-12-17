@@ -32,8 +32,8 @@ test('MySQL selection persists while existing settings retain MariaDB', t => {
   assert.equal(saved.databaseServer, 'mysql');
   const options = connectionOptions(paths, saved);
   assert.equal(options.port, 3311);
-  assert.equal(options.mariadb[0], path.join(paths.bin, 'mysql', 'bin', 'mysql.exe'));
-  assert.equal(options.dump[0], path.join(paths.bin, 'mysql', 'bin', 'mysqldump.exe'));
+  assert.equal(options.mariadb[0], path.join(paths.bin, 'mysql', 'mysql84', 'bin', 'mysql.exe'));
+  assert.equal(options.dump[0], path.join(paths.bin, 'mysql', 'mysql84', 'bin', 'mysqldump.exe'));
   assert.throws(() => connectionOptions(paths, { databaseServer: '../mysql' }));
   assert.throws(() => settings.save(paths.settings, { databaseServer: 'postgres' }));
 });

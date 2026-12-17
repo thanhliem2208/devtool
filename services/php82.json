@@ -3,16 +3,18 @@
   "name": "PHP 8.2",
   "type": "runtime",
   "kind": "php",
-  "installDir": "php82",
-  "exe": "bin/php82/php-cgi.exe",
-  "check": "bin/php82/php-cgi.exe",
+  "installDir": "bin/php/php82",
+  "downloadUrl": "https://windows.php.net/downloads/releases/archives/php-8.2.36-nts-Win32-vs16-x64.zip",
+  "zipRoot": "",
+  "exe": "bin/php/php82/php-cgi.exe",
+  "check": "bin/php/php82/php-cgi.exe",
   "order": 2,
   "postInstall": {
     "templates": [
-      { "from": "templates/php.ini.tpl", "to": "bin/php82/php.ini" }
+      { "from": "templates/php.ini.tpl", "to": "bin/php/php82/php.ini" }
     ],
     "downloads": [
-      { "url": "https://curl.se/ca/cacert.pem", "to": "bin/php82/cacert.pem" }
+      { "url": "https://curl.se/ca/cacert.pem", "to": "bin/php/php82/cacert.pem" }
     ]
   }
 }

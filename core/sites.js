@@ -36,7 +36,8 @@ function load(file, www, tld, defaultPhp) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Cấu hình site không hợp lệ: ' + site.name);
     if (value.php !== undefined && (typeof value.php !== 'string' || !/^[a-zA-Z0-9_-]*$/.test(value.php))) throw new Error('PHP runtime không hợp lệ cho site ' + site.name);
     if (value.https !== undefined && typeof value.https !== 'boolean') throw new Error('HTTPS phải là boolean cho site ' + site.name);
-    return { ...site, php: value.php || defaultPhp, phpOverride: value.php || '', docrootOverride: value.docroot || '', https: value.https === true, docroot: value.docroot ? resolveDocroot(site.directory, value.docroot) : resolveDocroot(site.directory, path.relative(site.directory, site.docroot)) };
+    if (value.enabled !== undefined && typeof value.enabled !== 'boolean') throw new Error('Trạng thái site phải là boolean cho site ' + site.name);
+    return { ...site, php: value.php || defaultPhp, phpOverride: value.php || '', docrootOverride: value.docroot || '', https: value.https === true, enabled: value.enabled !== false, docroot: value.docroot ? resolveDocroot(site.directory, value.docroot) : resolveDocroot(site.directory, path.relative(site.directory, site.docroot)) };
   });
 }
 
@@ -53,7 +54,7 @@ function save(file, sites) {
 }
 
 function set(file, www, settings, services, value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['name', 'php', 'docroot', 'https'].includes(key))) throw new Error('Cấu hình site không hợp lệ.');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['name', 'php', 'docroot', 'https', 'enabled'].includes(key))) throw new Error('Cấu hình site không hợp lệ.');
   const site = scanSites(www, settings.tld).find(item => item.name === value.name);
   if (!site) throw new Error('Không tìm thấy site trong www/.');
   if (value.php !== undefined && value.php !== '' && (typeof value.php !== 'string' || services.get(value.php)?.kind !== 'php')) throw new Error('Chọn PHP đã đăng ký.');
@@ -63,6 +64,7 @@ function set(file, www, settings, services, value) {
   const next = { ...(Object.hasOwn(configured, site.name) ? configured[site.name] : {}) };
   for (const key of ['php', 'docroot']) if (value[key] !== undefined) { if (value[key]) next[key] = value[key]; else delete next[key]; }
   if (value.https !== undefined) { if (typeof value.https !== 'boolean') throw new Error('HTTPS phải là boolean.'); next.https = value.https; }
+  if (value.enabled !== undefined) { if (typeof value.enabled !== 'boolean') throw new Error('Trạng thái site phải là boolean.'); next.enabled = value.enabled; }
   Object.defineProperty(configured, site.name, { value: next, enumerable: true, configurable: true, writable: true });
   const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
   save(file, configured);
@@ -70,4 +72,24 @@ function set(file, www, settings, services, value) {
   catch (error) { if (previous === null) fs.rmSync(file); else fs.writeFileSync(file, previous); throw error; }
 }
 
-module.exports = { validName, scanSites, load, applyHttps, save, set, resolveDocroot };
+function create(www, value) {
+  const name = typeof value?.name === 'string' ? value.name.trim().toLowerCase() : '';
+  if (!validName(name)) throw new Error('Tên site chỉ gồm chữ thường, số và dấu gạch ngang.');
+  const directory = path.join(www, name);
+  if (fs.existsSync(directory)) throw new Error('Thư mục site đã tồn tại.');
+  if (value?.sourceSite) {
+    const sourceName = String(value.sourceSite).trim().toLowerCase();
+    if (!validName(sourceName)) throw new Error('Site mẫu không hợp lệ.');
+    const sourceDir = path.join(www, sourceName);
+    if (!fs.existsSync(sourceDir) || !inside(www, sourceDir)) throw new Error('Không tìm thấy site mẫu trong www.');
+    fs.cpSync(sourceDir, directory, { recursive: true });
+    return name;
+  }
+  const usePublic = value?.template === 'public';
+  const docroot = usePublic ? path.join(directory, 'public') : directory;
+  fs.mkdirSync(docroot, { recursive: true });
+  fs.writeFileSync(path.join(docroot, 'index.php'), `<?php\nheader('Content-Type: text/html; charset=utf-8');\necho '<h1>${name}</h1><p>PHP ' . PHP_VERSION . '</p>';\n`);
+  return name;
+}
+
+module.exports = { validName, scanSites, load, applyHttps, save, set, create, resolveDocroot };

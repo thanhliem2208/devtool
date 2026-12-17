@@ -23,7 +23,7 @@ test('settings validates and persists defaults', () => {
   const file = path.join(directory, 'data', 'settings.json');
   settings.save(file, { apachePort: 8090 });
   assert.equal(settings.load(file).apachePort, 8090);
-  assert.throws(() => settings.validate({ ...settings.defaults, apachePort: 80 }), /apachePort/);
+  assert.throws(() => settings.validate({ ...settings.defaults, apachePort: 0 }), /apachePort/);
 });
 
 test('registry loads built-in manifests and filters PHP', () => {

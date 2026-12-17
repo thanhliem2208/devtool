@@ -49,10 +49,10 @@ async function installZip(archive, destination, options = {}) {
   }
 }
 
-async function applyPostInstall(service, root, variables = {}) {
+async function applyPostInstall(service, root, variables = {}, sourceRoot = root) {
   const context = { ...variables, root, bin: path.join(root, 'bin'), data: path.join(root, 'data'), runtime: path.join(root, 'runtime'), logs: path.join(root, 'logs'), www: path.join(root, 'www'), phpRuntime: service.id };
   for (const item of service.postInstall?.templates ?? []) {
-    const source = path.resolve(root, item.from);
+    const source = path.resolve(sourceRoot, item.from);
     const destination = path.resolve(root, render(item.to, context));
     if (!fs.existsSync(source)) throw new Error(`Template does not exist: ${item.from}`);
     fs.mkdirSync(path.dirname(destination), { recursive: true });

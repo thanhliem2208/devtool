@@ -4,6 +4,7 @@ data/
 runtime/
 logs/
 www/
-services.d/
+/services.d/
 coverage/
 *.log
+release/

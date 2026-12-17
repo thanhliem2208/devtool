@@ -20,21 +20,22 @@ function normalizeSite(site) {
 
 function renderVhost(site, settings, runtimeRoot) {
   const value = normalizeSite(site);
-  if (!Number.isInteger(settings.apachePort) || settings.apachePort < 1024 || settings.apachePort > 65535) throw new Error('Cổng Apache không hợp lệ.');
-  const php = value.php ? `\n    FcgidInitialEnv PHPRC "${configPath(runtimeRoot)}/${value.php}"\n    FcgidWrapper "\\"${configPath(runtimeRoot)}/${value.php}/php-cgi.exe\\"" .php\n    AddHandler fcgid-script .php` : '';
+  if (!Number.isInteger(settings.apachePort) || settings.apachePort < 1 || settings.apachePort > 65535) throw new Error('Cổng Apache không hợp lệ.');
+  const phpPath = value.phpDir || (value.php ? `${configPath(runtimeRoot)}/php/${value.php}` : '');
+  const php = phpPath ? `\n    FcgidInitialEnv PHPRC "${phpPath}"\n    FcgidWrapper "\\"${phpPath}/php-cgi.exe\\"" .php\n    AddHandler fcgid-script .php` : '';
   return `<VirtualHost 127.0.0.1:${settings.apachePort}>\n    ServerName ${value.host}\n    DocumentRoot "${configPath(value.docroot)}"\n    <Directory "${configPath(value.docroot)}">\n        Options Indexes FollowSymLinks ExecCGI\n        AllowOverride All\n        Require all granted\n    </Directory>${php}\n</VirtualHost>`;
 }
 
 function renderSslVhost(site, settings, runtimeRoot, ssl) {
   const value = normalizeSite(site);
-  if (!ssl?.cert || !ssl?.key || !Number.isInteger(settings.apacheSslPort) || settings.apacheSslPort < 1024 || settings.apacheSslPort > 65535 || settings.apacheSslPort === settings.apachePort) throw new Error('Cấu hình SSL không hợp lệ.');
+  if (!ssl?.cert || !ssl?.key || !Number.isInteger(settings.apacheSslPort) || settings.apacheSslPort < 1 || settings.apacheSslPort > 65535 || settings.apacheSslPort === settings.apachePort) throw new Error('Cấu hình SSL không hợp lệ.');
   return renderVhost(value, { ...settings, apachePort: settings.apacheSslPort }, runtimeRoot).replace('</VirtualHost>', `    SSLEngine on\n    SSLCertificateFile "${configPath(ssl.cert)}"\n    SSLCertificateKeyFile "${configPath(ssl.key)}"\n</VirtualHost>`);
 }
 
 function renderVhosts(sites, settings, runtimeRoot, certificates = new Map()) {
   const enabled = sites.filter(site => site.https);
   for (const site of enabled) if (!certificates.has(site.name)) throw new Error('Chưa có chứng chỉ HTTPS cho ' + site.host + '. Lưu site hoặc khởi động Apache để tạo chứng chỉ.');
-  const ssl = enabled.length ? `LoadModule socache_shmcb_module "${configPath(runtimeRoot)}/apache/modules/mod_socache_shmcb.so"\nLoadModule ssl_module "${configPath(runtimeRoot)}/apache/modules/mod_ssl.so"\nListen 127.0.0.1:${settings.apacheSslPort}\nSSLProtocol -all +TLSv1.2 +TLSv1.3\n` : '';
+  const ssl = enabled.length ? `LoadModule socache_shmcb_module "${configPath(runtimeRoot)}/apache/apache24/modules/mod_socache_shmcb.so"\nLoadModule ssl_module "${configPath(runtimeRoot)}/apache/apache24/modules/mod_ssl.so"\nListen 127.0.0.1:${settings.apacheSslPort}\nSSLProtocol -all +TLSv1.2 +TLSv1.3\n` : '';
   return ssl + sites.flatMap(site => {
     const http = renderVhost(site, settings, runtimeRoot);
     if (!site.https) return [http];
@@ -74,8 +75,15 @@ function hostsStatus(content, sites) {
 function writeVhosts(paths, settings, services, certificates) {
   if (services.get(settings.phpRuntime)?.kind !== 'php') throw new Error('PHP mặc định chưa được đăng ký.');
   const sites = applyHttps(load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings);
-  for (const site of sites) if (services.get(site.php)?.kind !== 'php') throw new Error('PHP chưa được đăng ký cho site ' + site.name);
-  const content = renderVhosts([{ name: 'localhost', host: 'localhost', docroot: paths.www, php: settings.phpRuntime }, ...sites], settings, paths.bin, certificates ?? existingCertificates(paths, sites)) + '\n';
+  const activeSites = sites.filter(site => site.enabled !== false).map(site => {
+    const runtime = services.get(site.php);
+    if (runtime?.kind !== 'php') throw new Error('PHP chưa được đăng ký cho site ' + site.name);
+    const phpDir = runtime.installDir ? configPath(path.resolve(paths.root, runtime.installDir)) : `${configPath(paths.bin)}/php/${site.php}`;
+    return { ...site, phpDir };
+  });
+  const defaultRuntime = services.get(settings.phpRuntime);
+  const defaultPhpDir = defaultRuntime?.installDir ? configPath(path.resolve(paths.root, defaultRuntime.installDir)) : `${configPath(paths.bin)}/php/${settings.phpRuntime}`;
+  const content = renderVhosts([{ name: 'localhost', host: 'localhost', docroot: paths.www, php: settings.phpRuntime, phpDir: defaultPhpDir }, ...activeSites], settings, paths.bin, certificates ?? existingCertificates(paths, activeSites)) + '\n';
   const file = path.join(paths.runtime, 'apache', 'vhosts.conf');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
@@ -87,4 +95,4 @@ function writeVhosts(paths, settings, services, certificates) {
   return { sites, content };
 }
 
-module.exports = { renderVhost, renderSslVhost, renderVhosts, hostsBlock, updateHosts, hostsStatus, writeVhosts, validHost };
+module.exports = { renderVhost, renderSslVhost, renderVhosts, hostsBlock, updateHosts, hostsStatus, writeVhosts, validHost, configPath };

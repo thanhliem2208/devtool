@@ -15,7 +15,7 @@ function sslConfig(paths, host) {
 }
 
 function findOpenSSL(paths, configured) {
-  const candidates = [configured, path.join(paths.bin, 'apache', 'bin', 'openssl.exe')].filter(Boolean);
+  const candidates = [configured, path.join(paths.bin, 'apache', 'apache24', 'bin', 'openssl.exe'), path.join(paths.bin, 'apache', 'bin', 'openssl.exe')].filter(Boolean);
   const found = candidates.find(file => fs.existsSync(file));
   if (!found) throw new Error('Thiếu OpenSSL. Cài Apache Lounge có bin/openssl.exe trước khi bật HTTPS.');
   return found;

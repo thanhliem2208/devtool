@@ -16,15 +16,15 @@ test('phase 5 terminal keeps the site PHP runtime in PATH', () => {
   fs.cpSync(path.join(__dirname, '..', 'services'), paths.services, { recursive: true });
   fs.mkdirSync(path.join(paths.www, 'demo'), { recursive: true });
   fs.writeFileSync(path.join(paths.www, 'demo', 'index.php'), '<?php');
-  fs.mkdirSync(path.join(paths.bin, 'php83'), { recursive: true });
-  fs.writeFileSync(path.join(paths.bin, 'php83', 'php.exe'), 'fixture');
+  fs.mkdirSync(path.join(paths.bin, 'php', 'php83'), { recursive: true });
+  fs.writeFileSync(path.join(paths.bin, 'php', 'php83', 'php.exe'), 'fixture');
   const services = new Map(load(paths).services.map(item => [item.id, item]));
   sites.set(paths.sites, paths.www, { tld: 'test', phpRuntime: 'php83' }, services, { name: 'demo', php: 'php83' });
   const terminal = prepareTerminal(paths, { tld: 'test', phpRuntime: 'php83' }, services, 'demo');
   assert.equal(terminal.env.MYSTACK_PHP, 'php83');
   assert.match(terminal.env.PATH, /php83/);
   const mysqlTerminal = prepareTerminal(paths, { tld: 'test', phpRuntime: 'php83', databaseServer: 'mysql' }, services, 'demo');
-  assert.ok(mysqlTerminal.env.PATH.split(path.delimiter).includes(path.join(paths.bin, 'mysql', 'bin')));
+  assert.ok(mysqlTerminal.env.PATH.split(path.delimiter).includes(path.join(paths.bin, 'mysql', 'mysql84', 'bin')));
   fs.rmSync(root, { recursive: true, force: true });
 });
 

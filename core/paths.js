@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 
-function createPaths(root) {
+function createPaths(root, bundledRoot = root) {
   const base = path.resolve(root);
   const paths = {
     root: base,
@@ -10,11 +10,12 @@ function createPaths(root) {
     www: path.join(base, 'www'),
     runtime: path.join(base, 'runtime'),
     logs: path.join(base, 'logs'),
-    services: path.join(base, 'services'),
+    services: path.resolve(bundledRoot, 'services'),
     servicesCustom: path.join(base, 'services.d'),
-    templates: path.join(base, 'templates'),
+    templates: path.resolve(bundledRoot, 'templates'),
     settings: path.join(base, 'data', 'settings.json'),
     sites: path.join(base, 'data', 'sites.json'),
+    processes: path.join(base, 'data', 'processes.json'),
     backups: path.join(base, 'data', 'backups'),
     downloads: path.join(base, 'data', 'downloads'),
     tmp: path.join(base, 'data', 'tmp')

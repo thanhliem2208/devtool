@@ -574,6 +574,8 @@ Menu: Mở MyStack · Chạy tất cả · Dừng tất cả · Thoát. Biểu t
 
 ### Giai đoạn 8: Sức khoẻ, chia sẻ, hoàn thiện (≈ 8–12 giờ)
 
+**Đã triển khai 17/12/2026:** health check VC++/cổng/hosts/extension và phiên bản PHP; profile có xem trước, duyệt riêng manifest, rollback khi ghi lỗi và tắt autostart sau nhập; ghi danh tính tiến trình và dọn trong bin; autostart tuần tự, tray/startMinimized; nạp lại registry, manifest mẫu và cải thiện focus/trạng thái rỗng. Có test Giai đoạn 8 trong npm test. Health check trên máy thật phát hiện đúng VC++ và PHP thiếu extension. Checklist nghiệm thu UI/Windows sạch: `docs/health-and-sharing.md`.
+
 | Việc | File |
 |------|------|
 | Kiểm tra sức khoẻ: Visual C++ Redistributable, cổng, quyền ghi hosts, extension PHP bắt buộc, phiên bản bị lệch | `core/health.js` |
@@ -783,7 +785,7 @@ Một tính năng được coi là xong khi **tất cả** đều đạt:
 | `services/phpmyadmin.json`, `mailpit.json`, `composer.json`, `nodejs.json`, `core/terminal.js`, `core/tools.js`, `ui/index.html`, `ui/app.js` | 5 | Đã viết và có test tự động; cần nghiệm thu binary thật trên Windows |
 | `core/database.js`, `ui/index.html`, `ui/app.js`, `preload.js`, `main.js` | 6 | Đã viết và có test tự động; cần nghiệm thu MariaDB thật trên Windows |
 | `core/ssl.js`, `core/vhosts.js`, `core/sites.js`, `templates/ssl/openssl.cnf.tpl`, `docs/https-local.md` | 7 | Đã viết và có test tự động; cần nghiệm thu certutil/Chrome trên Windows |
-| `core/health.js`, `core/profile.js` | 8 | Chưa viết |
+| `core/health.js`, `core/profile.js`, `core/ports.js`, `main.js`, `preload.js`, `ui/*`, `examples/services.d/*`, `docs/health-and-sharing.md` | 8 | Đã viết và có kiểm thử tự động; còn nghiệm thu UI/tray/crash trên Windows sạch |
 | `scripts/*`, `docs/*`, `README.md`, `LICENSE`, `THIRD-PARTY-LICENSES.md`, `assets/*` | 8–9 | Chưa viết |
 
 ## Phụ lục B: Thứ tự làm việc khuyến nghị

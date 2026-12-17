@@ -3,7 +3,9 @@
   "name": "mod_fcgid",
   "type": "runtime",
   "kind": "apache-module",
-  "installDir": "mod_fcgid",
+  "installDir": "bin/mod_fcgid",
+  "downloadUrl": "https://www.apachelounge.com/download/VS18/modules/mod_fcgid-2.3.10-win64-VS18.zip",
+  "zipRoot": "",
   "exe": "bin/mod_fcgid/mod_fcgid.so",
   "check": "bin/mod_fcgid/mod_fcgid.so",
   "order": 4

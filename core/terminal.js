@@ -9,7 +9,7 @@ function prepareTerminal(paths, settings, services, siteName) {
   if (!site) throw new Error('Không tìm thấy site trong www/.');
   const runtime = services.get(site.php);
   if (!runtime || runtime.kind !== 'php') throw new Error('PHP runtime của site chưa được đăng ký.');
-  const phpDirectory = path.join(paths.bin, site.php);
+  const phpDirectory = runtime.installDir ? path.resolve(paths.root, runtime.installDir) : path.join(paths.bin, 'php', site.php);
   if (!fs.existsSync(path.join(phpDirectory, 'php.exe'))) throw new Error('Cài PHP của site trước khi mở terminal.');
   const composer = path.join(paths.bin, 'composer', 'composer.phar');
   const shimDirectory = path.join(paths.runtime, 'terminal', site.php);
@@ -20,7 +20,9 @@ function prepareTerminal(paths, settings, services, siteName) {
   const env = { ...process.env, PHPRC: phpDirectory, MYSTACK_SITE: site.name, MYSTACK_PHP: site.php, MYSTACK_COMPOSER: composer, MYSTACK_TERMINAL: file };
   const server = settings.databaseServer ?? 'mariadb';
   if (!['mariadb', 'mysql'].includes(server)) throw new Error('Kiểu máy chủ database không hợp lệ.');
-  const directories = [phpDirectory, shimDirectory, path.join(paths.bin, 'nodejs'), path.join(paths.bin, server, 'bin'), path.join(paths.bin, server)];
+  const mysqlVer = settings.mysqlVersion || 'mysql84';
+  const dbDirs = server === 'mysql' ? [path.join(paths.bin, 'mysql', mysqlVer, 'bin'), path.join(paths.bin, 'mysql', mysqlVer), path.join(paths.bin, 'mysql', 'bin'), path.join(paths.bin, 'mysql')] : [path.join(paths.bin, 'mariadb', 'mariadb11', 'bin'), path.join(paths.bin, 'mariadb', 'bin'), path.join(paths.bin, 'mariadb')];
+  const directories = [phpDirectory, shimDirectory, path.join(paths.bin, 'nodejs', 'node22'), path.join(paths.bin, 'nodejs'), ...dbDirs];
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
   env.PATH = [...directories, process.env.PATH || process.env.Path || ''].join(path.delimiter);
   return { cwd: site.directory, env };

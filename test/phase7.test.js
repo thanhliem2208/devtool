@@ -25,12 +25,12 @@ test('HTTPS validates site input, persists changes and renders both protocols', 
   assert.throws(() => renderVhosts([site], defaults, paths.bin), /HTTPS/);
   const certificates = new Map([['demo', certificatePaths(paths, site)]]);
   const config = renderVhosts([site], defaults, paths.bin, certificates);
-  assert.match(config, /Listen 127\.0\.0\.1:8443/);
-  assert.match(config, /<VirtualHost 127\.0\.0\.1:8080>/);
+  assert.match(config, /Listen 127\.0\.0\.1:443/);
+  assert.match(config, /<VirtualHost 127\.0\.0\.1:80>/);
   assert.match(config, /SSLEngine on/);
   assert.match(config, /mod_ssl\.so/);
   assert.match(config, /php84\/php-cgi\.exe/);
-  assert.throws(() => renderVhosts([site], { ...defaults, apacheSslPort: 8080 }, paths.bin, certificates));
+  assert.throws(() => renderVhosts([site], { ...defaults, apacheSslPort: defaults.apachePort }, paths.bin, certificates));
   const [disabled] = sites.set(paths.sites, paths.www, defaults, runtimes, { name: 'demo', https: false });
   assert.doesNotMatch(renderVhosts([disabled], defaults, paths.bin, certificates), /SSLEngine|mod_ssl|Listen/);
   fs.writeFileSync(paths.sites, JSON.stringify({ demo: { https: 1 } }));
@@ -47,7 +47,7 @@ test('global HTTPS enables every site without changing sites.json', () => {
   const effective = applyHttps([site], { httpsAllSites: true });
   const certificates = new Map([['demo', { cert: 'C:/ssl/demo.crt', key: 'C:/ssl/demo.key' }]]);
   const config = renderVhosts(effective, { ...defaults, httpsAllSites: true }, 'C:/bin', certificates);
-  assert.match(config, /Redirect temp \/ https:\/\/demo.test:8443\//);
+  assert.match(config, /Redirect temp \/ https:\/\/demo.test:443\//);
   assert.match(config, /SSLEngine on/);
   assert.doesNotMatch(renderVhosts([site], defaults, 'C:/bin', certificates), /Redirect|SSLEngine/);
 });

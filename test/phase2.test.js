@@ -26,3 +26,18 @@ test('phase 2 post-install renders a PHP ini into the selected runtime', async (
   await applyPostInstall({ id: 'php83', postInstall: { templates: [{ from: 'templates/php.ini.tpl', to: 'bin/php83/php.ini' }] } }, root);
   assert.match(fs.readFileSync(path.join(root, 'bin', 'php83', 'php.ini'), 'utf8'), /php\.log/);
 });
+
+test('portable paths load bundled manifests and templates while writing beside the executable', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mystack-portable-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bundledRoot = path.join(__dirname, '..');
+  const paths = createPaths(root, bundledRoot).ensureData();
+  const { services, errors } = load(paths);
+  assert.deepEqual(errors, []);
+  const php = services.find(service => service.id === 'php83');
+  await applyPostInstall(php, paths.root, {}, bundledRoot);
+  assert.ok(fs.existsSync(path.join(paths.bin, 'php', 'php83', 'php.ini')));
+  const maria = services.find(service => service.id === 'mariadb');
+  prepareTemplates(maria.templates, { mysqlPort: 3307 }, paths.root, bundledRoot);
+  assert.match(fs.readFileSync(path.join(paths.runtime, 'mariadb', 'my.ini'), 'utf8'), /port=3307/);
+});

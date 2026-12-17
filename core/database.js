@@ -24,7 +24,9 @@ function connectionOptions(paths, settings) {
   if (!['mysql', 'mariadb'].includes(server)) throw new Error('Kiểu máy chủ database không hợp lệ.');
   const client = server === 'mysql' ? 'mysql' : 'mariadb';
   const dump = server === 'mysql' ? 'mysqldump' : 'mariadb-dump';
-  const candidates = name => ['bin', ''].map(folder => path.join(paths.bin, server, folder, name + '.exe'));
+  const mysqlVer = settings.mysqlVersion || 'mysql84';
+  const bases = server === 'mysql' ? [path.join(paths.bin, 'mysql', mysqlVer), path.join(paths.bin, 'mysql')] : [path.join(paths.bin, 'mariadb', 'mariadb11'), path.join(paths.bin, 'mariadb')];
+  const candidates = name => bases.flatMap(base => ['bin', ''].map(folder => path.join(base, folder, name + '.exe')));
   return { mariadb: candidates(client), dump: candidates(dump), port: settings.mysqlPort };
 }
 
@@ -53,8 +55,8 @@ function backupFilename(name, date = new Date()) {
 function createDatabaseApi(options) {
   const mariadb = executable(options.mariadb ?? 'mariadb.exe');
   const dump = executable(options.dump ?? 'mariadb-dump.exe');
-  const port = options.port ?? 3307;
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Cổng database không hợp lệ.');
+  const port = options.port ?? 3306;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Cổng database không hợp lệ.');
   const common = ['--no-defaults', '--protocol=TCP', '--default-character-set=utf8mb4', '--host=127.0.0.1', `--port=${port}`, `--user=${options.user ?? 'root'}`];
   return {
     list: async () => (await run(mariadb, [...common, '--batch', '--skip-column-names', '-e', 'SHOW DATABASES'])).split(/\r?\n/).filter(Boolean),

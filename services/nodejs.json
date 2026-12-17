@@ -3,7 +3,10 @@
   "name": "Node.js",
   "type": "runtime",
   "kind": "node",
+  "installDir": "bin/nodejs/node22",
+  "downloadUrl": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+  "zipRoot": "node-v22.24.0-win-x64",
   "category": "tools",
-  "exe": "bin/nodejs/node.exe",
+  "exe": "bin/nodejs/node22/node.exe",
   "order": 38
 }

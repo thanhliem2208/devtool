@@ -16,12 +16,12 @@ Cập nhật lần cuối: 17/12/2026.
 | Giai đoạn 5: Công cụ và terminal | Hoàn thành phần mã và kiểm thử | Có manifest phpMyAdmin, Mailpit, Composer, Node.js portable; cấu hình SMTP Mailpit; màn hình Công cụ và terminal theo PHP của site |
 | Giai đoạn 6: Database | Hoàn thành phần mã và kiểm thử | Có API MariaDB/MySQL list/create/drop/backup/restore, backup atomic, restore theo stream, progress và màn hình Cơ sở dữ liệu |
 | Giai đoạn 7: HTTPS cục bộ | Hoàn thành mã và kiểm chứng HTTPS thật | CA/chứng chỉ SAN theo site, SSL vhost, nút nhập CA Windows và hướng dẫn Firefox; còn nghiệm thu nhập CA qua UI và Chrome/Edge |
-| Giai đoạn 8: Health và chia sẻ | Có phần đầu | Đã có export/import profile; chưa có health check, tray và dọn tiến trình mồ côi |
-| Giai đoạn 9: Đóng gói và phát hành | Chưa làm | Chưa có cấu hình build portable, tài liệu phát hành và kiểm thử máy Windows sạch |
+| Giai đoạn 8: Health và chia sẻ | Hoàn thành mã nguồn và kiểm thử tự động | Health check, preview/duyệt profile, autostart/tray, theo dõi và dọn tiến trình, nạp lại manifest và mẫu dịch vụ; còn checklist UI trên Windows sạch |
+| Giai đoạn 9: Đóng gói và phát hành | Có bản Portable Windows x64 | Build bằng `npm run dist`. Còn nghiệm thu trên máy Windows sạch. |
 
 ## Đang chuẩn bị triển khai
 
-Giai đoạn 5 đã có đầy đủ mã nguồn và kiểm thử tự động. Việc nghiệm thu còn lại là cài các binary thật trên Windows sạch, gửi mail thử qua Mailpit và đăng nhập phpMyAdmin.
+Xem hướng dẫn đóng gói bản Windows x64 tại [docs/packaging-and-sharing.md](docs/packaging-and-sharing.md). Hướng dẫn health check và checklist Windows/Electron nằm trong [docs/health-and-sharing.md](docs/health-and-sharing.md).
 
 Trong Sites, thêm dự án bằng cách tạo thư mục trong `www/`. Ứng dụng tự nhận diện Laravel, WordPress và PHP, tự chọn `public/` khi có `public/index.php`. Chọn PHP hoặc nhập document root tương đối, bấm Lưu rồi khởi động lại Apache. Chọn “Mặc định” hoặc để trống document root để quay lại cấu hình tự động. Khi thêm/xóa/đổi tên site hoặc đổi đuôi domain, bấm Đồng bộ hosts và chấp nhận UAC. Các dòng ngoài block MyStack được giữ nguyên; domain xung đột được cảnh báo.
 
@@ -49,7 +49,7 @@ npm run dev:https
 npm start
 ```
 
-`npm test` hiện có 26 kiểm thử, gồm kiểm tra hosts trên file tạm và chứng chỉ SAN bằng OpenSSL nếu đã cài. `npm run dev:sites` kiểm chứng nhiều PHP và đường dẫn tiếng Việt có dấu cách. `npm run dev:https` kiểm chứng Apache/PHP qua HTTPS với CA và hostname được xác minh, rồi tắt HTTPS sau restart; probe dùng dữ liệu tạm và không nhập CA vào Windows. `npm run dev:probe` kiểm tra Apache và MariaDB nếu đã cài. `npm start` mở giao diện Electron; các binary không được đóng gói sẵn. Hướng dẫn bật HTTPS và nhập CA cho Firefox nằm trong [docs/https-local.md](docs/https-local.md).
+`npm test` hiện có 35 kiểm thử, gồm kiểm tra hosts trên file tạm và chứng chỉ SAN bằng OpenSSL nếu đã cài. `npm run dev:sites` kiểm chứng nhiều PHP và đường dẫn tiếng Việt có dấu cách. `npm run dev:https` kiểm chứng Apache/PHP qua HTTPS với CA và hostname được xác minh, rồi tắt HTTPS sau restart; probe dùng dữ liệu tạm và không nhập CA vào Windows. `npm run dev:probe` kiểm tra Apache và MariaDB nếu đã cài. `npm start` mở giao diện Electron; các binary không được đóng gói sẵn. Hướng dẫn bật HTTPS và nhập CA cho Firefox nằm trong [docs/https-local.md](docs/https-local.md).
 
 ## Cấu trúc chính
 

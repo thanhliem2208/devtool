@@ -17,6 +17,7 @@ class ServiceManager {
     this.states = new Map();
     this.children = new Map();
     this.loggers = new Map();
+    this.onSpawn = options.onSpawn;
     for (const service of this.services.values ? this.services.values() : this.services) this.states.set(service.id, 'stopped');
   }
 
@@ -33,6 +34,7 @@ class ServiceManager {
     this.loggers.set(id, logger);
     try {
       const context = { ...this.variables, ...variables, root: this.paths.root, data: this.paths.data, runtime: this.paths.runtime, logs: this.paths.logs, bin: this.paths.bin, www: this.paths.www };
+      fs.mkdirSync(path.join(this.paths.data, id), { recursive: true });
       if (id === 'apache') preparePhpMyAdmin(this.paths, context);
       let apacheConfig = null;
       if (id === 'apache') {
@@ -44,7 +46,7 @@ class ServiceManager {
       }
       const ports = [service.port, ...(service.additionalPorts ?? []), id === 'apache' && context.sslPort ? context.sslPort : null].filter(Boolean).map(port => Number(replaceValue(port, context)));
       for (const port of ports) if (!await checkPort(port)) throw new Error(`Cổng ${port} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);
-      prepareTemplates(service.templates, context, this.paths.root);
+      prepareTemplates(service.templates, context, this.paths.root, service.source && path.dirname(service.source) === this.paths.services ? path.dirname(this.paths.templates) : this.paths.root);
       if (service.init && !fs.existsSync(path.join(this.paths.data, id, '.initialized'))) {
         if (id === 'mysql') {
           const directory = path.join(this.paths.data, id, 'data');
@@ -63,6 +65,7 @@ class ServiceManager {
       child.once('error', error => { logger.write(error.message); this.states.set(id, 'error'); });
       child.once('exit', code => { this.children.delete(id); if (this.state(id) !== 'stopping') this.states.set(id, code === 0 ? 'stopped' : 'error'); });
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+      if (this.onSpawn) await this.onSpawn();
       if (service.port) await Promise.race([
         Promise.all(ports.map(port => waitForPort(port, service.startTimeout ?? 10000))),
         new Promise((_, reject) => child.once('exit', code => reject(new Error(`${id} exited before startup: ${code}. Xem Log để biết chi tiết.`))))
@@ -105,16 +108,17 @@ function replaceValue(value, variables) { return String(value).replace(/\{\{\s*(
 
 function resolveCommand(service, variables, root) {
   const replace = value => replaceValue(value, variables);
+  if (service.command) return { exe: process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : '/bin/sh', args: process.platform === 'win32' ? ['/d', '/s', '/c', replace(service.command)] : ['-c', replace(service.command)], cwd: service.cwd ? replace(service.cwd) : root, env: Object.fromEntries(Object.entries(service.env ?? {}).map(([key, value]) => [key, replace(value)])) };
   const executable = Array.isArray(service.exe) ? service.exe.find(item => fs.existsSync(resolvePath(replace(item), root))) ?? service.exe[0] : service.exe;
   const exe = replace(executable);
-  return { exe: root && !path.isAbsolute(exe) ? path.join(root, exe) : exe, args: (service.args ?? []).map(replace), cwd: service.cwd ? replace(service.cwd) : undefined, env: Object.fromEntries(Object.entries(service.env ?? {}).map(([key, value]) => [key, replace(value)])) };
+  return { exe: root && !service.system && !path.isAbsolute(exe) ? path.join(root, exe) : exe, args: (service.args ?? []).map(replace), cwd: service.cwd ? replace(service.cwd) : undefined, env: Object.fromEntries(Object.entries(service.env ?? {}).map(([key, value]) => [key, replace(value)])) };
 }
 
 function resolvePath(value, root) { return root && !path.isAbsolute(value) ? path.join(root, value) : value; }
 
-function prepareTemplates(templates, variables, root) {
+function prepareTemplates(templates, variables, root, sourceRoot = root) {
   for (const item of templates ?? []) {
-    const source = resolvePath(item.from, root);
+    const source = resolvePath(item.from, sourceRoot);
     const destination = resolvePath(replaceValue(item.to, variables), root);
     if (!fs.existsSync(source)) throw new Error(`Template does not exist: ${item.from}`);
     if (item.once && fs.existsSync(destination)) continue;

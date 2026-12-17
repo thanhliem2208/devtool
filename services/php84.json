@@ -3,16 +3,18 @@
   "name": "PHP 8.4",
   "type": "runtime",
   "kind": "php",
-  "installDir": "php84",
-  "exe": "bin/php84/php-cgi.exe",
-  "check": "bin/php84/php-cgi.exe",
+  "installDir": "bin/php/php84",
+  "downloadUrl": "https://windows.php.net/downloads/releases/archives/php-8.4.28-nts-Win32-vs17-x64.zip",
+  "zipRoot": "",
+  "exe": "bin/php/php84/php-cgi.exe",
+  "check": "bin/php/php84/php-cgi.exe",
   "order": 1,
   "postInstall": {
     "templates": [
-      { "from": "templates/php.ini.tpl", "to": "bin/php84/php.ini" }
+      { "from": "templates/php.ini.tpl", "to": "bin/php/php84/php.ini" }
     ],
     "downloads": [
-      { "url": "https://curl.se/ca/cacert.pem", "to": "bin/php84/cacert.pem" }
+      { "url": "https://curl.se/ca/cacert.pem", "to": "bin/php/php84/cacert.pem" }
     ]
   }
 }

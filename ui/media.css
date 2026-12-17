@@ -1,7 +1,93 @@
-﻿@media (max-width: 991px) { .app-sidebar { flex-basis: 24%; } .settings-form { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 768px) { .page-header { align-items: flex-start; flex-direction: column; } .page-header__actions { width: 100%; } .settings-form { grid-template-columns: 1fr; } .settings-form .field-check, .settings-form .action-button { grid-column: auto; } }
-@media (max-width: 575px) { .app-shell { display: block; } .app-sidebar { gap: 8px; padding: 16px; } .app-brand { padding-bottom: 10px; } .app-nav { display: flex; overflow-x: auto; } .app-nav__button { white-space: nowrap; } .sidebar-action { margin-top: 8px; } .sidebar-action + .sidebar-action { margin-top: 0; } .app-main { padding: 24px 16px; } .service-row { align-items: flex-start; flex-wrap: wrap; } .service-row__actions { width: 100%; padding-left: 24px; } .field-control { min-width: 0; width: 100%; } .logs-toolbar, .sites-toolbar { align-items: stretch; flex-direction: column; } }
-@media (max-width: 991px) { .sites-table__cell, .sites-table__header { padding: 12px; } .site-row__actions { flex-direction: column; align-items: flex-start; } }
-@media (max-width: 768px) { .tools-grid { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 575px) { .tools-grid { grid-template-columns: 1fr; } }
-@media (max-width: 575px) { .database-row { align-items: flex-start; flex-direction: column; } .database-create { align-items: stretch; flex-direction: column; } }
+@media (max-width: 960px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .sidebar {
+    flex-basis: 10rem;
+  }
+
+  .data-table__column--secondary,
+  .data-table__cell--secondary {
+    display: none;
+  }
+}
+
+@media (max-width: 575px) {
+  .workspace {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    position: static;
+    align-self: stretch;
+    min-block-size: auto;
+    padding: 12px;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .brand {
+    margin-block-end: 10px;
+  }
+
+  .brand__sub,
+  .env-chip,
+  .topbar__right {
+    display: none;
+  }
+
+  .navigation,
+  .sidebar__actions {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .navigation__item {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .sidebar__footer {
+    margin-block-start: 8px;
+    padding-block-start: 8px;
+  }
+
+  .dashboard {
+    padding: 14px 10px;
+    margin-inline: 0;
+  }
+
+  .page-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .panel__header,
+  .form-grid,
+  .form-options,
+  .form-group,
+  .health-list {
+    padding-inline: 10px;
+  }
+
+  .form-grid,
+  .services-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .data-table__column,
+  .data-table__cell {
+    padding-inline: 8px;
+  }
+
+  .item-name__mark {
+    display: none;
+  }
+
+  .data-table__cell--actions {
+    white-space: normal;
+  }
+}

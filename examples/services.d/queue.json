@@ -1,0 +1,10 @@
+{
+  "id": "queue",
+  "name": "Laravel queue demo",
+  "type": "service",
+  "exe": "bin/php84/php.exe",
+  "args": ["artisan", "queue:work", "--sleep=3", "--tries=3"],
+  "cwd": "{{www}}/demo",
+  "settleMs": 1000,
+  "order": 40
+}

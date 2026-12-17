@@ -1,19 +1,19 @@
-ServerRoot "{{root}}/bin/apache"
+ServerRoot "{{root}}/bin/apache/apache24"
 Listen 127.0.0.1:{{apachePort}}
 ServerName localhost:{{apachePort}}
-LoadModule actions_module "{{root}}/bin/apache/modules/mod_actions.so"
-LoadModule alias_module "{{root}}/bin/apache/modules/mod_alias.so"
-LoadModule authz_core_module "{{root}}/bin/apache/modules/mod_authz_core.so"
-LoadModule authz_host_module "{{root}}/bin/apache/modules/mod_authz_host.so"
-LoadModule dir_module "{{root}}/bin/apache/modules/mod_dir.so"
-LoadModule env_module "{{root}}/bin/apache/modules/mod_env.so"
+LoadModule actions_module "{{root}}/bin/apache/apache24/modules/mod_actions.so"
+LoadModule alias_module "{{root}}/bin/apache/apache24/modules/mod_alias.so"
+LoadModule authz_core_module "{{root}}/bin/apache/apache24/modules/mod_authz_core.so"
+LoadModule authz_host_module "{{root}}/bin/apache/apache24/modules/mod_authz_host.so"
+LoadModule dir_module "{{root}}/bin/apache/apache24/modules/mod_dir.so"
+LoadModule env_module "{{root}}/bin/apache/apache24/modules/mod_env.so"
 LoadModule fcgid_module "{{root}}/bin/mod_fcgid/mod_fcgid.so"
-LoadModule headers_module "{{root}}/bin/apache/modules/mod_headers.so"
-LoadModule log_config_module "{{root}}/bin/apache/modules/mod_log_config.so"
-LoadModule mime_module "{{root}}/bin/apache/modules/mod_mime.so"
-LoadModule rewrite_module "{{root}}/bin/apache/modules/mod_rewrite.so"
-LoadModule setenvif_module "{{root}}/bin/apache/modules/mod_setenvif.so"
-TypesConfig "{{root}}/bin/apache/conf/mime.types"
+LoadModule headers_module "{{root}}/bin/apache/apache24/modules/mod_headers.so"
+LoadModule log_config_module "{{root}}/bin/apache/apache24/modules/mod_log_config.so"
+LoadModule mime_module "{{root}}/bin/apache/apache24/modules/mod_mime.so"
+LoadModule rewrite_module "{{root}}/bin/apache/apache24/modules/mod_rewrite.so"
+LoadModule setenvif_module "{{root}}/bin/apache/apache24/modules/mod_setenvif.so"
+TypesConfig "{{root}}/bin/apache/apache24/conf/mime.types"
 PidFile "{{runtime}}/apache/httpd.pid"
 ErrorLog "{{logs}}/apache-error.log"
 LogLevel warn
@@ -33,8 +33,8 @@ Alias /phpmyadmin/ "{{root}}/bin/phpmyadmin/"
     Require local
 </Directory>
 AddHandler fcgid-script .php
-FcgidWrapper "\"{{root}}/bin/{{phpRuntime}}/php-cgi.exe\"" .php
-FcgidInitialEnv PHPRC "{{root}}/bin/{{phpRuntime}}"
+FcgidWrapper "\"{{root}}/bin/php/{{phpRuntime}}/php-cgi.exe\"" .php
+FcgidInitialEnv PHPRC "{{root}}/bin/php/{{phpRuntime}}"
 FcgidInitialEnv PHP_FCGI_MAX_REQUESTS 1000
 FcgidMaxRequestsPerProcess 1000
 FcgidMaxRequestLen 1073741824

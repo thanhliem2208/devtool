@@ -4,15 +4,17 @@
   "type": "service",
   "category": "database",
   "kind": "mysql-compatible",
-  "installDir": "mariadb",
-  "exe": ["bin/mariadb/bin/mariadbd.exe", "bin/mariadb/bin/mysqld.exe", "bin/mariadb/mariadbd.exe", "bin/mariadb/mysqld.exe"],
+  "installDir": "bin/mariadb/mariadb11",
+  "downloadUrl": "https://archive.mariadb.org/mariadb-11.4.14/winx64-packages/mariadb-11.4.14-winx64.zip",
+  "zipRoot": "mariadb-11.4.14-winx64",
+  "exe": ["bin/mariadb/mariadb11/bin/mariadbd.exe", "bin/mariadb/mariadb11/bin/mysqld.exe", "bin/mariadb/mariadb11/mariadbd.exe", "bin/mariadb/mariadb11/mysqld.exe"],
   "args": ["--defaults-file={{runtime}}/mariadb/my.ini"],
   "port": "{{mysqlPort}}",
   "templates": [
     { "from": "templates/my.ini.tpl", "to": "runtime/mariadb/my.ini" }
   ],
   "init": {
-    "exe": ["bin/mariadb/bin/mariadb-install-db.exe", "bin/mariadb/bin/mysql_install_db.exe", "bin/mariadb/mariadb-install-db.exe", "bin/mariadb/mysql_install_db.exe"],
+    "exe": ["bin/mariadb/mariadb11/bin/mariadb-install-db.exe", "bin/mariadb/mariadb11/bin/mysql_install_db.exe", "bin/mariadb/mariadb11/mariadb-install-db.exe", "bin/mariadb/mariadb11/mysql_install_db.exe"],
     "args": ["--datadir={{data}}/mariadb/data"]
   },
   "startTimeout": 15000,
@@ -20,7 +22,7 @@
   "settleMs": 500,
   "order": 10,
   "stop": {
-    "exe": ["bin/mariadb/bin/mariadb-admin.exe", "bin/mariadb/bin/mysqladmin.exe", "bin/mariadb/mariadb-admin.exe", "bin/mariadb/mysqladmin.exe"],
+    "exe": ["bin/mariadb/mariadb11/bin/mariadb-admin.exe", "bin/mariadb/mariadb11/bin/mysqladmin.exe", "bin/mariadb/mariadb11/mariadb-admin.exe", "bin/mariadb/mariadb11/mysqladmin.exe"],
     "args": ["--host=127.0.0.1", "--port={{mysqlPort}}", "--user=root", "shutdown"]
   }
 }

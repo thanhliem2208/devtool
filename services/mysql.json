@@ -3,15 +3,18 @@
   "name": "MySQL",
   "type": "service",
   "kind": "mysql-compatible",
+  "installDir": "bin/mysql/mysql84",
+  "downloadUrl": "https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.10-winx64.zip",
+  "zipRoot": "mysql-8.4.10-winx64",
   "category": "database",
-  "exe": "bin/mysql/bin/mysqld.exe",
+  "exe": "bin/mysql/{{mysqlVersion}}/bin/mysqld.exe",
   "args": ["--defaults-file={{runtime}}/mysql/my.ini"],
   "port": "{{mysqlPort}}",
   "templates": [
     { "from": "templates/mysql.ini.tpl", "to": "runtime/mysql/my.ini" }
   ],
   "init": {
-    "exe": "bin/mysql/bin/mysqld.exe",
+    "exe": "bin/mysql/{{mysqlVersion}}/bin/mysqld.exe",
     "args": ["--defaults-file={{runtime}}/mysql/my.ini", "--initialize-insecure", "--console"]
   },
   "commandTimeout": 120000,
@@ -20,7 +23,7 @@
   "settleMs": 500,
   "order": 11,
   "stop": {
-    "exe": ["bin/mysql/bin/mysqladmin.exe", "bin/mysql/mysqladmin.exe"],
+    "exe": ["bin/mysql/{{mysqlVersion}}/bin/mysqladmin.exe", "bin/mysql/{{mysqlVersion}}/mysqladmin.exe"],
     "args": ["--no-defaults", "--protocol=TCP", "--host=127.0.0.1", "--port={{mysqlPort}}", "--user=root", "shutdown"]
   }
 }
