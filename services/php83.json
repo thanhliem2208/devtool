@@ -3,6 +3,7 @@
   "name": "PHP 8.3",
   "type": "runtime",
   "kind": "php",
+  "installDir": "php83",
   "exe": "bin/php83/php-cgi.exe",
   "check": "bin/php83/php-cgi.exe",
   "order": 3,

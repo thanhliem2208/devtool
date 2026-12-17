@@ -3,6 +3,7 @@
   "name": "PHP 8.2",
   "type": "runtime",
   "kind": "php",
+  "installDir": "php82",
   "exe": "bin/php82/php-cgi.exe",
   "check": "bin/php82/php-cgi.exe",
   "order": 2,

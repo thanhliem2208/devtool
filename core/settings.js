@@ -13,11 +13,16 @@ const defaults = {
 };
 
 function validate(settings) {
+  if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('Settings must be an object');
+  if (Object.keys(settings).some(key => !Object.hasOwn(defaults, key))) throw new Error('Unknown setting');
   for (const key of ['apachePort', 'apacheSslPort', 'mysqlPort']) {
     if (!Number.isInteger(settings[key]) || settings[key] < 1024 || settings[key] > 65535) throw new Error(`${key} must be an integer between 1024 and 65535`);
   }
+  if (new Set([settings.apachePort, settings.apacheSslPort, settings.mysqlPort]).size !== 3) throw new Error('Mỗi dịch vụ phải dùng cổng khác nhau');
   if (!/^[a-z0-9-]+$/.test(settings.tld)) throw new Error('tld must contain lowercase letters, numbers, and hyphens');
   if (!Array.isArray(settings.autostart) || settings.autostart.some(value => typeof value !== 'string')) throw new Error('autostart must be an array of service ids');
+  if (typeof settings.phpRuntime !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(settings.phpRuntime)) throw new Error('Invalid PHP runtime');
+  for (const key of ['closeToTray', 'startMinimized']) if (typeof settings[key] !== 'boolean') throw new Error(`${key} must be a boolean`);
   return settings;
 }
 

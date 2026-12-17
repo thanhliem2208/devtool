@@ -3,6 +3,8 @@
   "name": "Apache",
   "type": "service",
   "category": "web",
+  "installDir": "apache",
+  "zipRoot": "Apache24",
   "exe": ["bin/apache/bin/httpd.exe", "bin/apache/Apache24/bin/httpd.exe", "bin/apache/httpd.exe"],
   "args": ["-f", "{{runtime}}/apache/httpd.conf"],
   "port": "{{apachePort}}",
@@ -12,6 +14,6 @@
   "requires": ["php"],
   "templates": [
     { "from": "templates/httpd.conf.tpl", "to": "runtime/apache/httpd.conf" },
-    { "from": "templates/www-index.php.tpl", "to": "www/index.php" }
+    { "from": "templates/www-index.php.tpl", "to": "www/index.php", "once": true }
   ]
 }

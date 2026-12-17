@@ -3,6 +3,7 @@
   "name": "PHP 8.4",
   "type": "runtime",
   "kind": "php",
+  "installDir": "php84",
   "exe": "bin/php84/php-cgi.exe",
   "check": "bin/php84/php-cgi.exe",
   "order": 1,

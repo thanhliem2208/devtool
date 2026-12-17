@@ -1,27 +1,62 @@
 <!doctype html>
-<html lang="vi">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
-  <title>MyStack</title>
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="media.css">
+<html class="app-document" lang="vi">
+<head class="app-head">
+  <meta class="app-meta" charset="utf-8">
+  <meta class="app-meta" name="viewport" content="width=device-width, initial-scale=1">
+  <meta class="app-meta" http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title class="app-title">MyStack</title>
+  <link class="app-style" rel="stylesheet" href="style.css">
+  <link class="app-style" rel="stylesheet" href="media.css">
 </head>
 <body class="app-shell">
   <aside class="app-sidebar">
     <div class="app-brand"><span class="app-brand__mark">M</span><span class="app-brand__name">MyStack</span></div>
     <nav class="app-nav" aria-label="Điều hướng chính">
-      <button class="app-nav__button app-nav__button--active" type="button">Dịch vụ</button>
-      <button class="app-nav__button" type="button" disabled>Sites</button>
-      <button class="app-nav__button" type="button" disabled>Cơ sở dữ liệu</button>
-      <button class="app-nav__button" type="button" disabled>Cài đặt</button>
+      <button class="app-nav__button app-nav__button--active" data-view="services" aria-current="page" type="button">Dịch vụ</button>
+      <button class="app-nav__button" data-view="logs" type="button">Nhật ký</button>
+      <button class="app-nav__button" data-view="settings" type="button">Cài đặt</button>
     </nav>
+    <button class="sidebar-action" id="open-root" type="button">Mở thư mục MyStack</button>
+    <button class="sidebar-action" id="quit-app" type="button">Thoát ứng dụng</button>
   </aside>
   <main class="app-main">
-    <header class="page-header"><div><p class="page-header__eyebrow">Môi trường local</p><h1 class="page-header__title">Dịch vụ</h1></div><div class="page-header__actions"><button class="action-button action-button--primary" id="start-all" type="button">Chạy tất cả</button><button class="action-button" id="stop-all" type="button">Dừng tất cả</button></div></header>
-    <section class="service-section" aria-labelledby="service-title"><div class="section-heading"><h2 class="section-heading__title" id="service-title">Thành phần đã đăng ký</h2><p class="section-heading__desc" id="service-summary">Đang tải trạng thái...</p></div><div class="service-list" id="service-list"></div></section>
+    <header class="page-header">
+      <div class="page-header__content"><p class="page-header__eyebrow">Môi trường phát triển local</p><h1 class="page-header__title" id="page-title">Dịch vụ</h1></div>
+      <div class="page-header__actions"><button class="action-button action-button--primary" id="start-all" type="button">Chạy tất cả</button><button class="action-button" id="stop-all" type="button">Dừng tất cả</button></div>
+    </header>
+    <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
+    <section class="app-view" id="view-services" aria-labelledby="service-title">
+      <div class="section-heading"><h2 class="section-heading__title" id="service-title">Thành phần đã đăng ký</h2><p class="section-heading__desc" id="service-summary">Đang tải trạng thái…</p></div>
+      <div class="service-list" id="service-list"></div>
+      <div class="install-progress" id="install-progress" hidden><label class="field-label" for="progress-bar" id="progress-label">Đang cài đặt…</label><progress class="install-progress__bar" id="progress-bar" max="100"></progress></div>
+    </section>
+    <section class="app-view" id="view-logs" aria-labelledby="logs-title" hidden>
+      <div class="section-heading"><h2 class="section-heading__title" id="logs-title">Nhật ký dịch vụ</h2><p class="section-heading__desc">100 dòng gần nhất, tự cập nhật khi mở màn hình này.</p></div>
+      <div class="logs-toolbar"><label class="field-label" for="logs-service">Thành phần<select class="field-control" id="logs-service"></select></label><button class="action-button" id="refresh-logs" type="button">Tải lại</button><button class="action-button" id="open-logs" type="button">Mở thư mục log</button></div>
+      <pre class="log-panel" id="log-panel" tabindex="0" aria-label="Nội dung nhật ký">Chưa có log.</pre>
+    </section>
+    <section class="app-view" id="view-settings" aria-labelledby="settings-title" hidden>
+      <div class="section-heading"><h2 class="section-heading__title" id="settings-title">Cấu hình môi trường</h2><p class="section-heading__desc">Dừng các dịch vụ trước khi lưu thay đổi. Cấu hình có hiệu lực ở lần chạy dịch vụ tiếp theo.</p></div>
+      <form class="settings-form" id="settings-form">
+        <label class="field-label" for="apache-port">Cổng Apache<input class="field-control" id="apache-port" name="apachePort" type="number" min="1024" max="65535" required></label>
+        <label class="field-label" for="mysql-port">Cổng MariaDB<input class="field-control" id="mysql-port" name="mysqlPort" type="number" min="1024" max="65535" required></label>
+        <label class="field-label" for="site-tld">Đuôi domain<input class="field-control" id="site-tld" name="tld" pattern="[a-z0-9-]+" required></label>
+        <label class="field-label" for="php-runtime">PHP mặc định<select class="field-control" id="php-runtime" name="phpRuntime"></select></label>
+        <label class="field-check"><input class="field-check__input" id="close-to-tray" name="closeToTray" type="checkbox"> Thu nhỏ xuống khay khi đóng cửa sổ</label>
+        <label class="field-check"><input class="field-check__input" id="start-minimized" name="startMinimized" type="checkbox"> Khởi động thu nhỏ</label>
+        <button class="action-button action-button--primary" id="save-settings" type="submit">Lưu cài đặt</button>
+      </form>
+      <div class="registry-errors" id="registry-errors" role="status"></div>
+    </section>
   </main>
-  <script src="app.js"></script>
+  <dialog class="install-dialog" id="install-dialog" aria-labelledby="install-title">
+    <form class="install-form" id="install-form">
+      <h2 class="section-heading__title" id="install-title">Cài thành phần</h2>
+      <p class="section-heading__desc">Chọn ZIP Windows x64 hoặc dán link tải ZIP trực tiếp.</p>
+      <label class="field-label" for="download-url">Link ZIP HTTPS<input class="field-control" id="download-url" type="url" placeholder="https://…" pattern="https://.*"></label>
+      <div class="dialog-actions"><button class="action-button action-button--primary" type="submit">Tải và cài</button><button class="action-button" id="install-local" type="button">Chọn ZIP trên máy</button><button class="action-button" id="install-cancel" type="button">Hủy</button></div>
+    </form>
+  </dialog>
+  <script class="app-script" src="app.js"></script>
 </body>
 </html>

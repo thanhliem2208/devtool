@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
-const { waitForPort } = require('./ports');
+const { waitForPort, checkPort } = require('./ports');
 const { createLogger } = require('./logger');
 const { render } = require('./template');
 
@@ -21,12 +21,14 @@ class ServiceManager {
   async start(id, variables = {}) {
     const service = this.services.get ? this.services.get(id) : this.services.find(item => item.id === id);
     if (!service) throw new Error(`Unknown service: ${id}`);
+    if (service.type && service.type !== 'service') throw new Error('Runtime components cannot be started independently');
     if (this.children.has(id)) return this.state(id);
     this.states.set(id, 'starting');
     const logger = this.loggers.get(id) ?? createLogger(this.paths.logs, id);
     this.loggers.set(id, logger);
     try {
       const context = { ...this.variables, ...variables, root: this.paths.root, data: this.paths.data, runtime: this.paths.runtime, logs: this.paths.logs, bin: this.paths.bin, www: this.paths.www };
+      if (service.port && !await checkPort(Number(replaceValue(service.port, context)))) throw new Error(`Cổng ${replaceValue(service.port, context)} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);
       prepareTemplates(service.templates, context, this.paths.root);
       if (service.init && !fs.existsSync(path.join(this.paths.data, id, '.initialized'))) {
         await this.runCommand(service.init, service, context, logger);
@@ -40,12 +42,18 @@ class ServiceManager {
       child.stderr?.on('data', data => logger.write(data));
       child.once('error', error => { logger.write(error.message); this.states.set(id, 'error'); });
       child.once('exit', code => { this.children.delete(id); if (this.state(id) !== 'stopping') this.states.set(id, code === 0 ? 'stopped' : 'error'); });
-      if (service.port) await waitForPort(Number(replaceValue(service.port, context)), service.startTimeout ?? 10000);
+      await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+      if (service.port) await Promise.race([
+        waitForPort(Number(replaceValue(service.port, context)), service.startTimeout ?? 10000),
+        new Promise((_, reject) => child.once('exit', code => reject(new Error(`${id} exited before startup: ${code}. Xem Log để biết chi tiết.`))))
+      ]);
+      else await new Promise(resolve => setTimeout(resolve, service.settleMs ?? 100));
+      if (child.exitCode !== null) throw new Error(`${id} exited before startup`);
       this.states.set(id, 'running');
       return this.state(id);
     } catch (error) {
-      this.states.set(id, 'error');
       await this.stop(id).catch(() => {});
+      this.states.set(id, 'error');
       throw error;
     }
   }
@@ -53,9 +61,10 @@ class ServiceManager {
   async stop(id, variables = {}) {
     const service = this.services.get ? this.services.get(id) : this.services.find(item => item.id === id);
     const child = this.children.get(id);
+    if (!child) return this.state(id);
     this.states.set(id, 'stopping');
-    if (service?.stop) await this.runCommand(service.stop, service, { ...this.variables, ...variables, root: this.paths.root, data: this.paths.data, runtime: this.paths.runtime, logs: this.paths.logs, bin: this.paths.bin, www: this.paths.www }, this.loggers.get(id) ?? createLogger(this.paths.logs, id));
-    if (child && !child.killed) await terminateProcess(child, service?.stopTimeout ?? 5000);
+    if (service?.stop) await this.runCommand(service.stop, service, { ...this.variables, ...variables, root: this.paths.root, data: this.paths.data, runtime: this.paths.runtime, logs: this.paths.logs, bin: this.paths.bin, www: this.paths.www }, this.loggers.get(id) ?? createLogger(this.paths.logs, id)).catch(error => this.loggers.get(id)?.write(error.message));
+    if (child.pid && child.exitCode === null) await terminateProcess(child, service?.stopTimeout ?? 5000);
     this.children.delete(id);
     this.states.set(id, 'stopped');
     return this.state(id);
@@ -67,7 +76,7 @@ class ServiceManager {
 
   async runCommand(spec, service, variables, logger) {
     const command = resolveCommand({ ...service, ...spec }, variables, this.paths.root);
-    await new Promise((resolve, reject) => { const child = spawn(command.exe, command.args, { cwd: command.cwd, env: { ...process.env, ...command.env }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); child.stdout?.on('data', data => logger.write(data)); child.stderr?.on('data', data => logger.write(data)); child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${service.id} command exited with ${code}`))); });
+    await new Promise((resolve, reject) => { const child = spawn(command.exe, command.args, { cwd: command.cwd, env: { ...process.env, ...command.env }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); const timer = setTimeout(() => { child.kill(); reject(new Error(`${service.id} command timed out`)); }, service.commandTimeout ?? 60000); child.stdout?.on('data', data => logger.write(data)); child.stderr?.on('data', data => logger.write(data)); child.once('error', error => { clearTimeout(timer); reject(error); }); child.once('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`${service.id} command exited with ${code}`)); }); });
   }
 }
 
@@ -87,6 +96,7 @@ function prepareTemplates(templates, variables, root) {
     const source = resolvePath(item.from, root);
     const destination = resolvePath(replaceValue(item.to, variables), root);
     if (!fs.existsSync(source)) throw new Error(`Template does not exist: ${item.from}`);
+    if (item.once && fs.existsSync(destination)) continue;
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.writeFileSync(destination, render(fs.readFileSync(source, 'utf8'), variables));
   }
@@ -94,14 +104,14 @@ function prepareTemplates(templates, variables, root) {
 
 function terminateProcess(child, timeout) {
   return new Promise(resolve => {
+    if (child.exitCode !== null) return resolve();
     const timer = setTimeout(() => {
       if (process.platform === 'win32' && child.pid) execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => resolve());
       else { child.kill('SIGKILL'); resolve(); }
     }, timeout);
     child.once('exit', () => { clearTimeout(timer); resolve(); });
     if (process.platform === 'win32' && child.pid) {
-      child.kill();
-      execFile('taskkill', ['/PID', String(child.pid), '/T'], { windowsHide: true }, () => {});
+      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
     } else child.kill();
   });
 }

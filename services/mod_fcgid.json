@@ -3,6 +3,7 @@
   "name": "mod_fcgid",
   "type": "runtime",
   "kind": "apache-module",
+  "installDir": "mod_fcgid",
   "exe": "bin/mod_fcgid/mod_fcgid.so",
   "check": "bin/mod_fcgid/mod_fcgid.so",
   "order": 4

@@ -1,6 +1,10 @@
-const { contextBridge, ipcRenderer } = require('electron');
-
+﻿const { contextBridge, ipcRenderer } = require('electron');
 const invoke = (channel, value) => ipcRenderer.invoke(channel, value);
+const subscribe = (channel, callback) => {
+  const listener = (_event, value) => callback(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
 contextBridge.exposeInMainWorld('api', {
   state: () => invoke('state'),
   start: id => invoke('start', { id }),
@@ -8,6 +12,13 @@ contextBridge.exposeInMainWorld('api', {
   restart: id => invoke('restart', { id }),
   startAll: () => invoke('startAll'),
   stopAll: () => invoke('stopAll'),
+  logs: (id, count) => invoke('logs', { id, count }),
+  install: (id, url) => invoke('install', { id, url }),
   setSettings: value => invoke('settings:set', value),
-  openUrl: url => invoke('open:url', url)
+  openUrl: url => invoke('open:url', url),
+  openPath: key => invoke('open:path', key),
+  quit: () => invoke('quit'),
+  onStatus: callback => subscribe('status', callback),
+  onProgress: callback => subscribe('progress', callback),
+  onNotice: callback => subscribe('notice', callback)
 });
