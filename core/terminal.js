@@ -1,0 +1,35 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { load, validName } = require('./sites');
+
+function prepareTerminal(paths, settings, services, siteName) {
+  if (!validName(siteName)) throw new Error('Tên site không hợp lệ.');
+  const site = load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(item => item.name === siteName);
+  if (!site) throw new Error('Không tìm thấy site trong www/.');
+  const runtime = services.get(site.php);
+  if (!runtime || runtime.kind !== 'php') throw new Error('PHP runtime của site chưa được đăng ký.');
+  const phpDirectory = path.join(paths.bin, site.php);
+  if (!fs.existsSync(path.join(phpDirectory, 'php.exe'))) throw new Error('Cài PHP của site trước khi mở terminal.');
+  const composer = path.join(paths.bin, 'composer', 'composer.phar');
+  const shimDirectory = path.join(paths.runtime, 'terminal', site.php);
+  fs.mkdirSync(shimDirectory, { recursive: true });
+  fs.writeFileSync(path.join(shimDirectory, 'composer.cmd'), '@php "%MYSTACK_COMPOSER%" %*\r\n');
+  const file = path.join(shimDirectory, 'terminal.cmd');
+  fs.copyFileSync(path.join(paths.templates, 'terminal-env.cmd.tpl'), file);
+  const env = { ...process.env, PHPRC: phpDirectory, MYSTACK_SITE: site.name, MYSTACK_PHP: site.php, MYSTACK_COMPOSER: composer, MYSTACK_TERMINAL: file };
+  const directories = [phpDirectory, shimDirectory, path.join(paths.bin, 'nodejs'), path.join(paths.bin, 'mariadb', 'bin'), path.join(paths.bin, 'mariadb')];
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
+  env.PATH = [...directories, process.env.PATH || process.env.Path || ''].join(path.delimiter);
+  return { cwd: site.directory, env };
+}
+
+async function openTerminal(paths, settings, services, siteName) {
+  if (process.platform !== 'win32') throw new Error('Terminal này yêu cầu Windows.');
+  const options = prepareTerminal(paths, settings, services, siteName);
+  const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/v:off', '/k', 'call "%MYSTACK_TERMINAL%"'], { ...options, detached: true, windowsHide: false, stdio: 'ignore' });
+  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+  child.unref();
+}
+
+module.exports = { prepareTerminal, openTerminal };

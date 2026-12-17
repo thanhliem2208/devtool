@@ -1,0 +1,12 @@
+{
+  "id": "composer",
+  "name": "Composer",
+  "type": "runtime",
+  "kind": "composer",
+  "category": "tools",
+  "installDir": "bin/composer/composer.phar",
+  "format": "phar",
+  "downloadUrl": "https://getcomposer.org/download/latest-stable/composer.phar",
+  "exe": "bin/composer/composer.phar",
+  "order": 37
+}

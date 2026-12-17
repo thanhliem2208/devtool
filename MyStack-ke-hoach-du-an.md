@@ -553,8 +553,8 @@ Menu: Mở MyStack · Chạy tất cả · Dừng tất cả · Thoát. Biểu t
 
 | Việc | File |
 |------|------|
-| Tạo/xoá/liệt kê DB, backup, restore (mục 6.7) | `core/database.js` |
-| Màn hình Cơ sở dữ liệu | `ui/views/databases.js` |
+| Tạo/xoá/liệt kê DB, backup, restore (mục 6.7) | `core/database.js`, `main.js`, `preload.js` |
+| Màn hình Cơ sở dữ liệu | `ui/index.html`, `ui/app.js`, `ui/style.css`, `ui/media.css` |
 | Kiểm tra tên DB/tên file an toàn trước khi chạy lệnh | `core/database.js` |
 
 **Nghiệm thu:** backup rồi restore một DB có tiếng Việt, dữ liệu giống hệt (kiểm tra `utf8mb4`). Restore file `.sql` khoảng 500 MB không treo giao diện. Tên DB chứa ký tự nguy hiểm bị từ chối.
@@ -780,8 +780,8 @@ Một tính năng được coi là xong khi **tất cả** đều đạt:
 | `templates/httpd.conf.tpl`, `php.ini.tpl`, `my.ini.tpl`, `www-index.php.tpl` | 2 | Chưa viết |
 | `main.js`, `preload.js`, `ui/*` (cơ bản) | 3 | Chưa viết |
 | `ui/index.html`, `ui/app.js`, `core/sites.js`, `core/vhosts.js`, `core/hosts.js` | 4 | Xong mã nguồn, 21 test và probe Apache/PHP thật; còn nghiệm thu UAC/giao diện trên Windows sạch |
-| `services/phpmyadmin.json`, `mailpit.json`, `composer.json`, `nodejs.json`, `core/terminal.js`, `ui/views/tools.js` | 5 | Chưa viết |
-| `core/database.js`, `ui/views/databases.js` | 6 | Chưa viết |
+| `services/phpmyadmin.json`, `mailpit.json`, `composer.json`, `nodejs.json`, `core/terminal.js`, `core/tools.js`, `ui/index.html`, `ui/app.js` | 5 | Đã viết và có test tự động; cần nghiệm thu binary thật trên Windows |
+| `core/database.js`, `ui/index.html`, `ui/app.js`, `preload.js`, `main.js` | 6 | Đã viết và có test tự động; cần nghiệm thu MariaDB thật trên Windows |
 | `core/ssl.js`, `templates/ssl/openssl.cnf.tpl` | 7 | Chưa viết |
 | `core/health.js`, `core/profile.js` | 8 | Chưa viết |
 | `scripts/*`, `docs/*`, `README.md`, `LICENSE`, `THIRD-PARTY-LICENSES.md`, `assets/*` | 8–9 | Chưa viết |

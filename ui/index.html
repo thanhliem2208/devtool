@@ -14,6 +14,8 @@
     <nav class="app-nav" aria-label="Điều hướng chính">
       <button class="app-nav__button app-nav__button--active" data-view="services" aria-current="page" type="button">Dịch vụ</button>
       <button class="app-nav__button" data-view="sites" type="button">Sites</button>
+      <button class="app-nav__button" data-view="databases" type="button">Cơ sở dữ liệu</button>
+      <button class="app-nav__button" data-view="tools" type="button">Công cụ</button>
       <button class="app-nav__button" data-view="logs" type="button">Nhật ký</button>
       <button class="app-nav__button" data-view="settings" type="button">Cài đặt</button>
     </nav>
@@ -30,6 +32,14 @@
       <div class="section-heading"><h2 class="section-heading__title" id="service-title">Thành phần đã đăng ký</h2><p class="section-heading__desc" id="service-summary">Đang tải trạng thái…</p></div>
       <div class="service-list" id="service-list"></div>
       <div class="install-progress" id="install-progress" hidden><label class="field-label" for="progress-bar" id="progress-label">Đang cài đặt…</label><progress class="install-progress__bar" id="progress-bar" max="100"></progress></div>
+    </section>
+    <section class="app-view" id="view-databases" aria-labelledby="databases-title" hidden>
+      <div class="section-heading"><h2 class="section-heading__title" id="databases-title">Cơ sở dữ liệu</h2><p class="section-heading__desc" id="databases-summary">Khởi động MariaDB để quản lý database.</p></div>
+      <div class="database-toolbar"><button class="action-button action-button--primary" id="database-refresh" type="button">Tải lại</button><button class="action-button" id="database-open-backups" type="button">Mở thư mục backup</button></div>
+      <form class="database-create" id="database-create"><label class="field-label" for="database-name">Tên database<input class="field-control" id="database-name" name="name" pattern="[A-Za-z0-9_-]{1,64}" maxlength="64" required></label><button class="action-button action-button--primary" type="submit">Tạo database</button></form>
+      <p class="notice notice--error" id="database-error" role="alert" hidden></p>
+      <div class="database-list" id="database-list"></div>
+      <div class="database-progress" id="database-progress" hidden><label class="field-label" for="database-progress-bar" id="database-progress-label">Đang xử lý</label><progress class="database-progress__bar" id="database-progress-bar"></progress></div>
     </section>
     <section class="app-view" id="view-sites" aria-labelledby="sites-title" hidden>
       <div class="section-heading"><h2 class="section-heading__title" id="sites-title">Sites trong www</h2><p class="section-heading__desc" id="sites-summary">Đang tải danh sách site…</p></div>
@@ -49,6 +59,14 @@
       <div class="section-heading"><h2 class="section-heading__title" id="logs-title">Nhật ký dịch vụ</h2><p class="section-heading__desc">100 dòng gần nhất, tự cập nhật khi mở màn hình này.</p></div>
       <div class="logs-toolbar"><label class="field-label" for="logs-service">Thành phần<select class="field-control" id="logs-service"></select></label><button class="action-button" id="refresh-logs" type="button">Tải lại</button><button class="action-button" id="open-logs" type="button">Mở thư mục log</button></div>
       <pre class="log-panel" id="log-panel" tabindex="0" aria-label="Nội dung nhật ký">Chưa có log.</pre>
+    </section>
+    <section class="app-view" id="view-tools" aria-labelledby="tools-title" hidden>
+      <div class="section-heading"><h2 class="section-heading__title" id="tools-title">Công cụ phát triển</h2><p class="section-heading__desc">Cài thành phần portable và mở terminal theo đúng PHP của từng site.</p></div>
+      <div class="tools-grid">
+        <article class="tool-card"><h3 class="tool-card__title">Mailpit</h3><p class="tool-card__desc">SMTP 1025 và hộp thư tại cổng 8025.</p><button class="action-button" id="open-mailpit" type="button">Mở Mailpit</button></article>
+        <article class="tool-card"><h3 class="tool-card__title">phpMyAdmin</h3><p class="tool-card__desc">Quản lý MariaDB bằng giao diện web cục bộ.</p><button class="action-button" id="open-phpmyadmin" type="button">Mở phpMyAdmin</button></article>
+        <article class="tool-card"><h3 class="tool-card__title">Terminal theo site</h3><label class="field-label" for="terminal-site">Site<select class="field-control" id="terminal-site"></select></label><button class="action-button action-button--primary" id="open-terminal" type="button">Mở terminal</button></article>
+      </div>
     </section>
     <section class="app-view" id="view-settings" aria-labelledby="settings-title" hidden>
       <div class="section-heading"><h2 class="section-heading__title" id="settings-title">Cấu hình môi trường</h2><p class="section-heading__desc">Dừng các dịch vụ trước khi lưu thay đổi. Cấu hình có hiệu lực ở lần chạy dịch vụ tiếp theo.</p></div>

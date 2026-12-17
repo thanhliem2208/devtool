@@ -21,8 +21,15 @@ contextBridge.exposeInMainWorld('api', {
   openUrl: url => invoke('open:url', url),
   openPath: key => invoke('open:path', key),
   openSite: name => invoke('open:site', name),
+  openTerminal: name => invoke('terminal:open', name),
+  databases: () => invoke('database:list'),
+  createDatabase: name => invoke('database:create', { name }),
+  dropDatabase: (name, confirmation) => invoke('database:drop', { name, confirmation }),
+  backupDatabase: name => invoke('database:backup', { name }),
+  restoreDatabase: name => invoke('database:restore', { name }),
   quit: () => invoke('quit'),
   onStatus: callback => subscribe('status', callback),
   onProgress: callback => subscribe('progress', callback),
+  onDatabaseProgress: callback => subscribe('database-progress', callback),
   onNotice: callback => subscribe('notice', callback)
 });

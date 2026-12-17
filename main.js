@@ -6,11 +6,13 @@ const { createPaths } = require('./core/paths');
 const { load: loadSettings, save: saveSettings, validate: validateSettings } = require('./core/settings');
 const { load: loadRegistry } = require('./core/registry');
 const { ServiceManager, resolveCommand } = require('./core/manager');
-const { installZip, applyPostInstall, downloadArchive } = require('./core/installer');
+const { installZip, installPhar, applyPostInstall, downloadArchive } = require('./core/installer');
 const { isRecord, validateServiceId, validateUrl, validateLogRequest } = require('./core/electron');
 const sites = require('./core/sites');
 const vhosts = require('./core/vhosts');
 const { syncHosts } = require('./core/hosts');
+const { openTerminal } = require('./core/terminal');
+const { createDatabaseApi, backupFilename } = require('./core/database');
 
 const root = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirname(process.execPath) : __dirname);
 const paths = createPaths(root);
@@ -51,6 +53,13 @@ async function startAll() {
 function regenerateVhosts() {
   return vhosts.writeVhosts(paths, settings, services).sites;
 }
+function databaseApi() {
+  if (manager.state('mariadb') !== 'running') throw new Error('Hãy khởi động MariaDB trước.');
+  const resolve = value => path.resolve(root, value);
+  const mariadb = ['bin/mariadb/bin/mariadb.exe', 'bin/mariadb/mariadb.exe'].map(resolve);
+  const dump = ['bin/mariadb/bin/mariadb-dump.exe', 'bin/mariadb/mariadb-dump.exe'].map(resolve);
+  return createDatabaseApi({ mariadb, dump, port: settings.mysqlPort });
+}
 function respond(handler) {
   return async (event, value) => {
     try {
@@ -63,8 +72,25 @@ async function install(value) {
   const id = validateServiceId(value?.id, services);
   if (manager.children.size) throw new Error('Dừng các dịch vụ trước khi cài thành phần.');
   const service = services.get(id);
-  const destination = path.join(paths.bin, id);
-  if (fs.existsSync(destination) && fs.readdirSync(destination).length) throw new Error('Thành phần đã có dữ liệu. Di chuyển bản cũ trước khi cài lại.');
+  const destination = path.resolve(root, service.installDir || path.join('bin', id));
+  if (fs.existsSync(destination) && (fs.statSync(destination).isFile() || fs.readdirSync(destination).length)) throw new Error('Thành phần đã có dữ liệu. Di chuyển bản cũ trước khi cài lại.');
+  if (service.format === 'phar') {
+    const source = value.url || service.downloadUrl;
+    if (!source) throw new Error('Thành phần này cần đường dẫn tải HTTPS.');
+    await installPhar(source, destination, progress => send('progress', { id, stage: 'download', ...progress }));
+    send('progress', { id, stage: 'done' });
+    return { warning: '' };
+  }
+  if (service.format === 'file') {
+    const sourceUrl = value.url || service.downloadUrl;
+    if (!sourceUrl) throw new Error('Thành phần này cần đường dẫn tải HTTPS.');
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    const response = await fetch(sourceUrl, { signal: AbortSignal.timeout(600000) });
+    if (!response.ok || new URL(response.url).protocol !== 'https:') throw new Error('Tải thành phần thất bại.');
+    fs.writeFileSync(destination, Buffer.from(await response.arrayBuffer()));
+    send('progress', { id, stage: 'done' });
+    return { warning: '' };
+  }
   let archive;
   if (value.url) {
     archive = path.join(paths.downloads, id + '-' + Date.now() + '.zip');
@@ -78,8 +104,11 @@ async function install(value) {
     archive = result.filePaths[0];
   }
   send('progress', { id, stage: 'extract' });
-  const candidates = Array.isArray(service.exe) ? service.exe : [service.exe];
-  const check = candidates.map(file => path.relative(destination, path.resolve(root, file))).filter(file => !file.startsWith('..') && !path.isAbsolute(file));
+  const candidates = service.check ? [service.check] : Array.isArray(service.exe) ? service.exe : [service.exe];
+  const check = candidates.map(file => {
+    const relative = path.relative(destination, path.resolve(root, file));
+    return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : path.basename(file);
+  }).filter(Boolean);
   if (!check.length) throw new Error('Manifest không có binary bên trong bin/' + id);
   await installZip(archive, destination, { zipRoot: service.zipRoot, check });
   let warning = '';
@@ -127,7 +156,7 @@ function registerIpc() {
   })));
   ipcMain.handle('open:url', respond(url => shell.openExternal(validateUrl(url))));
   ipcMain.handle('open:path', respond(key => {
-    if (!['root', 'logs', 'www', 'downloads'].includes(key)) throw new Error('Unknown folder');
+    if (!['root', 'logs', 'www', 'downloads', 'backups'].includes(key)) throw new Error('Unknown folder');
     return shell.openPath(paths[key]);
   }));
   ipcMain.handle('open:site', respond(name => {
@@ -137,6 +166,24 @@ function registerIpc() {
     const error = shell.openPath(site.directory);
     return error.then(message => { if (message) throw new Error(message); });
   }));
+  ipcMain.handle('terminal:open', respond(name => {
+    if (manager.children.size) throw new Error('Dừng các dịch vụ trước khi mở terminal.');
+    return openTerminal(paths, settings, services, name);
+  }));
+  ipcMain.handle('database:list', respond(() => databaseApi().list()));
+  ipcMain.handle('database:create', respond(value => exclusive(async () => (await databaseApi().create(value?.name)).trim())));
+  ipcMain.handle('database:drop', respond(value => exclusive(async () => (await databaseApi().drop(value?.name, value?.confirmation)).trim())));
+  ipcMain.handle('database:backup', respond(value => exclusive(async () => {
+    const file = path.join(paths.backups, backupFilename(value?.name));
+    const result = await databaseApi().backup(value?.name, file, progress => send('database-progress', { operation: 'backup', ...progress }));
+    return { file: path.relative(root, result) };
+  })));
+  ipcMain.handle('database:restore', respond(value => exclusive(async () => {
+    const result = await dialog.showOpenDialog(windowInstance, { properties: ['openFile'], filters: [{ name: 'SQL dump', extensions: ['sql'] }] });
+    if (result.canceled) return null;
+    await databaseApi().restore(value?.name, result.filePaths[0], progress => send('database-progress', { operation: 'restore', ...progress }));
+    return { name: value?.name };
+  })));
   ipcMain.handle('quit', respond(() => { app.quit(); }));
 }
 function showWindow() {

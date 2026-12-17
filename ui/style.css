@@ -61,3 +61,15 @@
 .install-dialog { width: min(560px, calc(100% - 32px)); border: 0; border-radius: 12px; padding: 24px; color: var(--ink); background: #fff; box-shadow: 0 24px 60px #0f172a33; }
 .install-dialog::backdrop { background: #0f172a66; }
 .install-form { display: grid; gap: 16px; }
+.tools-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; max-width: 1080px; }
+.tool-card { display: grid; gap: 12px; align-content: start; border: 1px solid var(--line); border-radius: 12px; padding: 18px; background: var(--panel); }
+.tool-card__title { margin: 0; font-size: clamp(16px, 1.6vw, 20px); }
+.tool-card__desc { margin: 0; color: var(--muted); font-size: clamp(12px, 1.2vw, 14px); }
+.database-toolbar, .database-create, .database-row__actions { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.database-create { max-width: 520px; margin: 18px 0; }
+.database-create .field-label { flex: 1; }
+.database-list { display: grid; gap: 8px; max-width: 1080px; }
+.database-row { display: flex; gap: 14px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--panel); }
+.database-row__title { margin: 0; font-size: clamp(15px, 1.5vw, 18px); }
+.database-progress { display: grid; gap: 6px; max-width: 520px; margin-top: 18px; }
+.database-progress__bar { accent-color: var(--accent); }

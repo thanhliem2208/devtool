@@ -12,6 +12,7 @@ let pending = false;
 let rowsSignature = '';
 let logSignature = '';
 let sitesSignature = '';
+let databases = [];
 
 function showNotice(message, error = false) {
   notice.hidden = !message;
@@ -61,6 +62,8 @@ function showView(name) {
   });
   if (name === 'settings') fillSettings();
   if (name === 'sites') renderSites();
+  if (name === 'tools') renderTools();
+  if (name === 'databases') loadDatabases();
   if (name === 'logs') loadLogs();
 }
 
@@ -150,6 +153,35 @@ function renderSites(data = currentState) {
   }
 }
 
+function renderTools(data = currentState) {
+  if (!data) return;
+  const select = document.querySelector('#terminal-site');
+  const selected = select.value;
+  select.replaceChildren(...(data.sites || []).map(site => { const option = document.createElement('option'); option.className = 'field-option'; option.value = site.name; option.textContent = site.name + ' · ' + site.php; return option; }));
+  if (selected) select.value = selected;
+}
+
+async function loadDatabases() {
+  const result = await request(() => window.api.databases());
+  if (!result) return;
+  databases = result;
+  renderDatabases();
+}
+
+function renderDatabases() {
+  const list = document.querySelector('#database-list');
+  list.replaceChildren(...databases.map(name => {
+    const row = document.createElement('article'); row.className = 'database-row';
+    const title = document.createElement('h3'); title.className = 'database-row__title'; title.textContent = name;
+    const actions = document.createElement('div'); actions.className = 'database-row__actions';
+    const backup = button('Backup', async () => { const result = await mutate(() => window.api.backupDatabase(name), 'Đã backup ' + name + '.'); if (result?.file) showNotice('Đã lưu ' + result.file); });
+    const restore = button('Restore', () => mutate(() => window.api.restoreDatabase(name), 'Đã restore ' + name + '.'));
+    const drop = button('Xóa', async () => { const confirmation = window.prompt('Nhập lại tên database để xác nhận:', ''); if (confirmation !== null) { await mutate(() => window.api.dropDatabase(name, confirmation), 'Đã xóa ' + name + '.'); loadDatabases(); } });
+    actions.append(backup, restore, drop); row.append(title, actions); return row;
+  }));
+  document.querySelector('#databases-summary').textContent = databases.length + ' database';
+}
+
 function updateControls() {
   const disabled = pending || currentState?.busy;
   for (const id of ['start-all', 'stop-all', 'save-settings', 'sync-hosts']) document.getElementById(id).disabled = !!disabled;
@@ -197,6 +229,12 @@ document.querySelector('#open-www').addEventListener('click', () => request(() =
 document.querySelector('#refresh-logs').addEventListener('click', loadLogs);
 logSelect.addEventListener('change', loadLogs);
 document.querySelector('#open-logs').addEventListener('click', () => request(() => window.api.openPath('logs')));
+document.querySelector('#open-mailpit').addEventListener('click', () => request(() => window.api.openUrl('http://127.0.0.1:8025/')));
+document.querySelector('#open-phpmyadmin').addEventListener('click', () => request(() => window.api.openUrl('http://localhost:' + currentState.settings.apachePort + '/phpmyadmin/')));
+document.querySelector('#open-terminal').addEventListener('click', () => { const site = document.querySelector('#terminal-site').value; if (site) request(() => window.api.openTerminal(site), 'Đã mở terminal cho ' + site); });
+document.querySelector('#database-refresh').addEventListener('click', loadDatabases);
+document.querySelector('#database-open-backups').addEventListener('click', () => request(() => window.api.openPath('backups')));
+document.querySelector('#database-create').addEventListener('submit', async event => { event.preventDefault(); const input = document.querySelector('#database-name'); const result = await mutate(() => window.api.createDatabase(input.value.trim()), 'Đã tạo database.'); if (result !== undefined) { input.value = ''; loadDatabases(); } });
 document.querySelector('#open-root').addEventListener('click', () => request(() => window.api.openPath('root')));
 document.querySelector('#quit-app').addEventListener('click', () => request(() => window.api.quit()));
 document.querySelector('#install-cancel').addEventListener('click', () => installDialog.close());
@@ -223,6 +261,14 @@ window.api.onProgress(progress => {
   const bar = document.querySelector('#progress-bar');
   document.querySelector('#progress-label').textContent = progress.id + ': ' + ({ download: 'Đang tải ZIP', extract: 'Đang giải nén', done: 'Đã cài' }[progress.stage] || progress.stage);
   if (progress.total) bar.value = progress.received / progress.total * 100;
+  else bar.removeAttribute('value');
+});
+window.api.onDatabaseProgress(progress => {
+  const panel = document.querySelector('#database-progress');
+  const bar = document.querySelector('#database-progress-bar');
+  panel.hidden = false;
+  document.querySelector('#database-progress-label').textContent = progress.operation === 'restore' ? 'Đang restore' : 'Đang backup';
+  if (progress.total) bar.value = progress.bytes / progress.total * 100;
   else bar.removeAttribute('value');
 });
 setInterval(() => { if (activeView === 'logs' && !document.hidden) loadLogs(); }, 2000);

@@ -13,3 +13,5 @@ log_errors=On
 error_log="{{logs}}/php-error.log"
 curl.cainfo="{{root}}/bin/{{phpRuntime}}/cacert.pem"
 openssl.cafile="{{root}}/bin/{{phpRuntime}}/cacert.pem"
+SMTP=127.0.0.1
+smtp_port=1025

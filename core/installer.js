@@ -86,4 +86,19 @@ async function downloadArchive(url, destination, onProgress = () => {}) {
   }
 }
 
-module.exports = { safeId, extractZip, installZip, findRoot, applyPostInstall, downloadArchive };
+async function installPhar(source, destination, onProgress) {
+  if (fs.existsSync(destination)) throw new Error('Composer đã có dữ liệu. Di chuyển bản cũ trước khi cài lại.');
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  const staging = path.join(fs.mkdtempSync(path.join(path.dirname(destination), '.phar-')), 'composer.phar');
+  try {
+    if (/^https?:/i.test(source)) await downloadArchive(source, staging, onProgress);
+    else fs.copyFileSync(source, staging);
+    const header = Buffer.alloc(512);
+    const descriptor = fs.openSync(staging, 'r');
+    try { fs.readSync(descriptor, header, 0, header.length, 0); } finally { fs.closeSync(descriptor); }
+    if (!header.toString().includes('<?php')) throw new Error('File không phải Composer PHAR hợp lệ.');
+    fs.renameSync(staging, destination);
+  } finally { fs.rmSync(path.dirname(staging), { recursive: true, force: true }); }
+}
+
+module.exports = { safeId, extractZip, installZip, findRoot, applyPostInstall, downloadArchive, installPhar };

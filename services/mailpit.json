@@ -1,0 +1,15 @@
+{
+  "id": "mailpit",
+  "name": "Mailpit",
+  "type": "service",
+  "kind": "mail",
+  "category": "tools",
+  "exe": "bin/mailpit/mailpit.exe",
+  "args": ["--listen=127.0.0.1:8025", "--smtp=127.0.0.1:1025"],
+  "port": 8025,
+  "additionalPorts": [1025],
+  "startTimeout": 10000,
+  "stopTimeout": 5000,
+  "order": 35,
+  "url": "http://127.0.0.1:8025/"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "nodejs",
+  "name": "Node.js",
+  "type": "runtime",
+  "kind": "node",
+  "category": "tools",
+  "exe": "bin/nodejs/node.exe",
+  "order": 38
+}

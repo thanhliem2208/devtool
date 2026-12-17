@@ -1,0 +1,13 @@
+{
+  "id": "phpmyadmin",
+  "name": "phpMyAdmin",
+  "type": "webapp",
+  "kind": "webapp",
+  "category": "tools",
+  "installDir": "bin/phpmyadmin",
+  "zipRoot": "phpMyAdmin-5.2.2-all-languages",
+  "exe": "bin/phpmyadmin/index.php",
+  "order": 36,
+  "urlPath": "/phpmyadmin/",
+  "postInstall": { "templates": [{ "from": "templates/pma.config.tpl", "to": "bin/phpmyadmin/config.inc.php" }] }
+}

@@ -5,6 +5,7 @@ const { waitForPort, checkPort } = require('./ports');
 const { createLogger } = require('./logger');
 const { render } = require('./template');
 const { writeVhosts } = require('./vhosts');
+const { preparePhpMyAdmin } = require('./tools');
 
 class ServiceManager {
   constructor(options) {
@@ -29,8 +30,10 @@ class ServiceManager {
     this.loggers.set(id, logger);
     try {
       const context = { ...this.variables, ...variables, root: this.paths.root, data: this.paths.data, runtime: this.paths.runtime, logs: this.paths.logs, bin: this.paths.bin, www: this.paths.www };
+      if (id === 'apache') preparePhpMyAdmin(this.paths, context);
       const apacheConfig = id === 'apache' ? writeVhosts(this.paths, context, this.services instanceof Map ? this.services : new Map(this.services.map(item => [item.id, item]))).content : null;
-      if (service.port && !await checkPort(Number(replaceValue(service.port, context)))) throw new Error(`Cổng ${replaceValue(service.port, context)} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);
+      const ports = [service.port, ...(service.additionalPorts ?? [])].filter(Boolean).map(port => Number(replaceValue(port, context)));
+      for (const port of ports) if (!await checkPort(port)) throw new Error(`Cổng ${port} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);
       prepareTemplates(service.templates, context, this.paths.root);
       if (service.init && !fs.existsSync(path.join(this.paths.data, id, '.initialized'))) {
         await this.runCommand(service.init, service, context, logger);
@@ -46,7 +49,7 @@ class ServiceManager {
       child.once('exit', code => { this.children.delete(id); if (this.state(id) !== 'stopping') this.states.set(id, code === 0 ? 'stopped' : 'error'); });
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       if (service.port) await Promise.race([
-        waitForPort(Number(replaceValue(service.port, context)), service.startTimeout ?? 10000),
+        Promise.all(ports.map(port => waitForPort(port, service.startTimeout ?? 10000))),
         new Promise((_, reject) => child.once('exit', code => reject(new Error(`${id} exited before startup: ${code}. Xem Log để biết chi tiết.`))))
       ]);
       else await new Promise(resolve => setTimeout(resolve, service.settleMs ?? 100));

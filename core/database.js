@@ -3,11 +3,18 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 function validateName(name) {
-  if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(name) || name.length > 64) throw new Error('Database names may contain only letters, numbers, underscores, and hyphens');
+  if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(name) || name.length > 64) throw new Error('Database names may contain only letters, numbers, underscores, and hyphens.');
   return name;
 }
 
-function executable(bin, name) {
+function validateSqlFile(file) {
+  if (typeof file !== 'string' || !file || path.extname(file).toLowerCase() !== '.sql') throw new Error('Chỉ chấp nhận file .sql.');
+  const resolved = path.resolve(file);
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) throw new Error('Không tìm thấy file SQL.');
+  return resolved;
+}
+
+function executable(bin) {
   const candidates = Array.isArray(bin) ? bin : [bin];
   return candidates.find(file => fs.existsSync(file)) ?? candidates[0];
 }
@@ -17,12 +24,21 @@ function run(exe, args, options = {}) {
     const child = spawn(exe, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
+    let settled = false;
+    const fail = error => { if (!settled) { settled = true; reject(error); } };
     child.stdout.on('data', chunk => { stdout += chunk; options.onStdout?.(chunk); });
     child.stderr.on('data', chunk => { stderr += chunk; options.onStderr?.(chunk); });
-    child.once('error', reject);
-    child.once('exit', code => code === 0 ? resolve(stdout) : reject(new Error(stderr.trim() || `${path.basename(exe)} exited with ${code}`)));
-    if (options.input) child.stdin.end(options.input); else child.stdin.end();
+    child.once('error', fail);
+    child.once('exit', code => code === 0 ? (settled = true, resolve(stdout)) : fail(new Error(stderr.trim() || `${path.basename(exe)} exited with ${code}`)));
+    if (options.input) child.stdin.end(options.input);
+    else if (options.inputStream) options.inputStream.pipe(child.stdin).once('error', fail);
+    else child.stdin.end();
   });
+}
+
+function backupFilename(name, date = new Date()) {
+  const stamp = date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z').replace('T', '-');
+  return `${validateName(name)}-${stamp}.sql`;
 }
 
 function createDatabaseApi(options) {
@@ -32,10 +48,30 @@ function createDatabaseApi(options) {
   return {
     list: async () => (await run(mariadb, [...common, '--batch', '--skip-column-names', '-e', 'SHOW DATABASES'])).split(/\r?\n/).filter(Boolean),
     create: name => run(mariadb, [...common, '-e', `CREATE DATABASE \`${validateName(name)}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`]),
-    drop: name => run(mariadb, [...common, '-e', `DROP DATABASE \`${validateName(name)}\``]),
-    backup: async (name, destination) => { validateName(name); const file = path.resolve(destination); fs.mkdirSync(path.dirname(file), { recursive: true }); await run(dump, [...common, '--databases', name], { onStdout: chunk => fs.appendFileSync(file, chunk) }); return file; },
-    restore: async (name, source) => { validateName(name); const file = path.resolve(source); if (!fs.existsSync(file)) throw new Error('SQL file does not exist'); await run(mariadb, [...common, name], { input: fs.readFileSync(file) }); return name; }
+    drop: (name, confirmation = '') => { const valid = validateName(name); if (confirmation !== valid) throw new Error('Nhập đúng tên database để xác nhận xoá.'); return run(mariadb, [...common, '-e', `DROP DATABASE \`${valid}\``]); },
+    backup: async (name, destination, onProgress) => {
+      const valid = validateName(name);
+      const file = path.resolve(destination);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const temporary = file + '.part';
+      let bytes = 0;
+      try {
+        fs.rmSync(temporary, { force: true });
+        await run(dump, [...common, '--databases', valid], { onStdout: chunk => { bytes += chunk.length; fs.appendFileSync(temporary, chunk); onProgress?.({ bytes }); } });
+        fs.renameSync(temporary, file);
+        return file;
+      } finally { fs.rmSync(temporary, { force: true }); }
+    },
+    restore: async (name, source, onProgress) => {
+      const valid = validateName(name);
+      const file = validateSqlFile(source);
+      let bytes = 0;
+      const inputStream = fs.createReadStream(file);
+      inputStream.on('data', chunk => { bytes += chunk.length; onProgress?.({ bytes, total: fs.statSync(file).size }); });
+      await run(mariadb, [...common, valid], { inputStream });
+      return valid;
+    }
   };
 }
 
-module.exports = { validateName, createDatabaseApi };
+module.exports = { validateName, validateSqlFile, backupFilename, createDatabaseApi };

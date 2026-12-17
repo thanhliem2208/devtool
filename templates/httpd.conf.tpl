@@ -26,6 +26,12 @@ DocumentRoot "{{www}}"
     Require all granted
 </Directory>
 DirectoryIndex index.php index.html
+Alias /phpmyadmin/ "{{root}}/bin/phpmyadmin/"
+<Directory "{{root}}/bin/phpmyadmin">
+    Options FollowSymLinks ExecCGI
+    AllowOverride None
+    Require local
+</Directory>
 AddHandler fcgid-script .php
 FcgidWrapper "\"{{root}}/bin/{{phpRuntime}}/php-cgi.exe\"" .php
 FcgidInitialEnv PHPRC "{{root}}/bin/{{phpRuntime}}"
