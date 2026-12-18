@@ -721,6 +721,10 @@
   display: none;
 }
 
+.inline-create[hidden] {
+  display: none;
+}
+
 .panel__header {
   justify-content: space-between;
   flex-wrap: wrap;
