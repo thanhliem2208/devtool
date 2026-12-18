@@ -1,7 +1,13 @@
 @media (max-width: 960px) {
   .settings-layout,
-  .scaffold-layout {
+  .scaffold-layout,
+  .multilang-lang-grid {
     grid-template-columns: 1fr;
+  }
+
+  .multilang-conn-grid,
+  .deploy-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -75,8 +81,19 @@
   }
 
   .form-grid,
-  .services-grid {
+  .services-grid,
+  .multilang-conn-grid,
+  .multilang-db-row,
+  .ai-settings-form,
+  .deploy-grid-2,
+  .deploy-grid-4 {
     grid-template-columns: 1fr;
+  }
+
+  .multilang-panel-body,
+  .ai-messages,
+  .ai-composer {
+    padding-inline: 10px;
   }
 
   .data-table__column,

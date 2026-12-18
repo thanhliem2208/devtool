@@ -36,11 +36,42 @@ function run(exe, args, options = {}) {
     let stdout = '';
     let stderr = '';
     let settled = false;
-    const fail = error => { if (!settled) { settled = true; reject(error); } };
-    child.stdout.on('data', chunk => { stdout += chunk; options.onStdout?.(chunk); });
+    const capture = options.captureStdout !== false && !options.outputStream;
+    const finishStream = () => {
+      if (!options.outputStream) return Promise.resolve();
+      return new Promise((res, rej) => {
+        if (options.outputStream.writableFinished) return res();
+        options.outputStream.once('finish', res);
+        options.outputStream.once('error', rej);
+        options.outputStream.end();
+      });
+    };
+    const fail = error => {
+      if (!settled) {
+        settled = true;
+        if (options.outputStream && !options.outputStream.destroyed) options.outputStream.destroy();
+        reject(error);
+      }
+    };
+    if (options.outputStream) {
+      options.outputStream.once('error', fail);
+      child.stdout.pipe(options.outputStream, { end: false });
+    }
+    child.stdout.on('data', chunk => {
+      if (capture) stdout += chunk;
+      options.onStdout?.(chunk);
+    });
     child.stderr.on('data', chunk => { stderr += chunk; options.onStderr?.(chunk); });
     child.once('error', fail);
-    child.once('exit', code => code === 0 ? (settled = true, resolve(stdout)) : fail(new Error(stderr.trim() || `${path.basename(exe)} exited with ${code}`)));
+    child.once('close', code => {
+      if (code === 0) {
+        finishStream().then(() => {
+          if (!settled) { settled = true; resolve(stdout); }
+        }).catch(fail);
+      } else {
+        fail(new Error(stderr.trim() || `${path.basename(exe)} exited with ${code}`));
+      }
+    });
     if (options.input) child.stdin.end(options.input);
     else if (options.inputStream) options.inputStream.pipe(child.stdin).once('error', fail);
     else child.stdin.end();
@@ -70,7 +101,12 @@ function createDatabaseApi(options) {
       let bytes = 0;
       try {
         fs.rmSync(temporary, { force: true });
-        await run(dump, [...common, '--databases', valid], { onStdout: chunk => { bytes += chunk.length; fs.appendFileSync(temporary, chunk); onProgress?.({ bytes }); } });
+        const outputStream = fs.createWriteStream(temporary);
+        await run(dump, [...common, '--databases', valid], {
+          outputStream,
+          captureStdout: false,
+          onStdout: chunk => { bytes += chunk.length; onProgress?.({ bytes }); }
+        });
         fs.renameSync(temporary, file);
         return file;
       } finally { fs.rmSync(temporary, { force: true }); }

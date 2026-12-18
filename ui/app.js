@@ -163,6 +163,22 @@ async function mutate(action, message) {
   }
 }
 
+let logsTimer = null;
+
+function syncLogsPolling() {
+  if (logsTimer) {
+    clearInterval(logsTimer);
+    logsTimer = null;
+  }
+  if (activeView === 'logs' && !document.hidden) {
+    logsTimer = setInterval(() => {
+      if (activeView === 'logs' && !document.hidden) loadLogs();
+    }, 2000);
+  }
+}
+
+document.addEventListener('visibilitychange', syncLogsPolling);
+
 function showView(name) {
   activeView = name;
   document.querySelectorAll('.tab-view').forEach(panel => {
@@ -180,7 +196,11 @@ function showView(name) {
   if (name === 'sites') renderSites();
   if (name === 'tools') renderTools();
   if (name === 'databases') loadDatabases();
+  if (name === 'multilang') initMultilangView();
+  if (name === 'deploy') initDeployView();
+  if (name === 'assistant') initAssistantView();
   if (name === 'logs') loadLogs();
+  syncLogsPolling();
 }
 
 function serviceMeta(service, settings) {
@@ -1320,5 +1340,1043 @@ window.api.onDatabaseProgress(progress => {
   if (progress.total) bar.value = progress.bytes / progress.total * 100;
   else bar.removeAttribute('value');
 });
-setInterval(() => { if (activeView === 'logs' && !document.hidden) loadLogs(); }, 2000);
 request(() => window.api.state()).then(data => { if (data) { render(data); fillSettings(); } });
+
+const ML_TARGET_SUGGESTIONS = ['en', 'cn', 'ja', 'ko', 'th', 'ru', 'fr', 'de', 'lo', 'cam', 'es'];
+const mlState = {
+  initialized: false,
+  databases: [],
+  suggested: '',
+  scanSource: '',
+  tables: [],
+  selectedTables: new Set(),
+  sourceCustomMode: false
+};
+
+function mlConnConfig() {
+  return {
+    host: document.querySelector('#ml-host').value.trim() || '127.0.0.1',
+    port: Number(document.querySelector('#ml-port').value) || 3306,
+    user: document.querySelector('#ml-user').value.trim() || 'root',
+    password: document.querySelector('#ml-password').value
+  };
+}
+
+function mlSourceLang() {
+  const raw = mlState.sourceCustomMode
+    ? document.querySelector('#ml-source-input').value
+    : document.querySelector('#ml-source-select').value;
+  return (raw || 'vi').trim().toLowerCase();
+}
+
+function mlTargetLang() {
+  return document.querySelector('#ml-target-input').value.trim().toLowerCase();
+}
+
+function setMlNotice(message = '', isError = false) {
+  const box = document.querySelector('#ml-notice');
+  if (!message) {
+    box.hidden = true;
+    box.textContent = '';
+    box.className = 'notice';
+    return;
+  }
+  box.hidden = false;
+  box.textContent = message;
+  box.className = isError ? 'notice notice--error' : 'notice';
+}
+
+function renderMlDbMenu(filterText = '') {
+  const menu = document.querySelector('#ml-db-menu');
+  const query = filterText.trim().toLowerCase();
+  const list = query
+    ? mlState.databases.filter(db => db.toLowerCase().includes(query))
+    : mlState.databases;
+
+  if (!list.length) {
+    const empty = document.createElement('div');
+    empty.className = 'db-combobox__empty';
+    empty.textContent = mlState.databases.length
+      ? 'Không khớp CSDL nào. Có thể giữ tên đang gõ để quét.'
+      : 'Chưa có danh sách CSDL (có thể nhập tên thủ công).';
+    menu.replaceChildren(empty);
+    return;
+  }
+
+  const currentDb = document.querySelector('#ml-db-input').value.trim();
+  const items = list.map(db => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'db-combobox__option' + (db === currentDb ? ' db-combobox__option--active' : '');
+    const label = document.createElement('span');
+    label.className = 'db-combobox__label';
+    label.textContent = db;
+    btn.append(label);
+    if (db === mlState.suggested || db.toLowerCase().includes('nasani') || db.toLowerCase().includes('core')) {
+      const badge = document.createElement('span');
+      badge.className = 'db-combobox__badge';
+      badge.textContent = db === mlState.suggested ? 'Gợi ý' : 'Khớp';
+      btn.append(badge);
+    }
+    btn.addEventListener('click', () => {
+      document.querySelector('#ml-db-input').value = db;
+      menu.hidden = true;
+      scanMultilang();
+    });
+    return btn;
+  });
+  menu.replaceChildren(...items);
+}
+
+function renderMlTargetChips() {
+  const wrap = document.querySelector('#ml-target-chips');
+  const current = mlTargetLang();
+  const chips = ML_TARGET_SUGGESTIONS.map(code => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lang-chip' + (current === code ? ' lang-chip--active' : '');
+    btn.textContent = code;
+    btn.addEventListener('click', () => {
+      document.querySelector('#ml-target-input').value = code;
+      renderMlTargetChips();
+      renderMlPreview();
+      updateMlExecuteButton();
+    });
+    return btn;
+  });
+  wrap.replaceChildren(...chips);
+}
+
+function renderMlPreview() {
+  const wrap = document.querySelector('#ml-preview-chips');
+  const src = mlSourceLang() || 'vi';
+  const tgt = mlTargetLang() || '?';
+  const dupTables = mlState.tables.filter(t => t.mode === 'column_duplicate');
+  let pairs = [];
+  if (dupTables.length) {
+    const seen = new Set();
+    for (const t of dupTables) {
+      for (const col of t.columns) {
+        const key = `${col.prefix}${col.separator}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          pairs.push({
+            srcCol: col.name,
+            tgtCol: `${col.prefix}${col.separator}${tgt}`
+          });
+        }
+        if (pairs.length >= 6) break;
+      }
+      if (pairs.length >= 6) break;
+    }
+  } else {
+    pairs = ['name', 'desc', 'content', 'slug'].map(p => ({
+      srcCol: `${p}${src}`,
+      tgtCol: `${p}${tgt}`
+    }));
+  }
+
+  const nodes = pairs.map(pair => {
+    const item = document.createElement('span');
+    item.className = 'preview-chip';
+    const srcEl = document.createElement('span');
+    srcEl.className = 'preview-chip__src';
+    srcEl.textContent = pair.srcCol;
+    const arrowEl = document.createElement('span');
+    arrowEl.className = 'preview-chip__arrow';
+    arrowEl.textContent = '➔';
+    const tgtEl = document.createElement('span');
+    tgtEl.className = 'preview-chip__tgt';
+    tgtEl.textContent = pair.tgtCol;
+    item.append(srcEl, arrowEl, tgtEl);
+    return item;
+  });
+  wrap.replaceChildren(...nodes);
+}
+
+function updateMlExecuteButton() {
+  const btn = document.querySelector('#ml-execute');
+  const db = document.querySelector('#ml-db-input').value.trim();
+  const src = mlSourceLang();
+  const tgt = mlTargetLang();
+  const validPair = /^[a-z0-9_]{1,20}$/.test(src) && /^[a-z0-9_]{1,20}$/.test(tgt) && src !== tgt;
+  const hasSelection = mlState.selectedTables.size > 0;
+  const canRun = Boolean(db && validPair && hasSelection && mlState.scanSource === 'database');
+  btn.disabled = !canRun;
+}
+
+function renderMlTables() {
+  const body = document.querySelector('#ml-tables-body');
+  const count = document.querySelector('#ml-tables-count');
+  count.textContent = `${mlState.selectedTables.size}/${mlState.tables.length}`;
+
+  if (!mlState.tables.length) {
+    const row = document.createElement('tr');
+    row.className = 'data-table__row';
+    const cell = document.createElement('td');
+    cell.className = 'data-table__cell';
+    cell.colSpan = 5;
+    cell.textContent = 'Chưa phát hiện bảng có trường ngôn ngữ.';
+    row.append(cell);
+    body.replaceChildren(row);
+    updateMlExecuteButton();
+    return;
+  }
+
+  const rows = mlState.tables.map(item => {
+    const tr = document.createElement('tr');
+    tr.className = 'data-table__row';
+
+    const checkTd = document.createElement('td');
+    checkTd.className = 'data-table__cell data-table__cell--check';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'check-item__input';
+    cb.checked = mlState.selectedTables.has(item.table);
+    cb.setAttribute('aria-label', 'Chọn bảng ' + item.table);
+    cb.addEventListener('change', () => {
+      if (cb.checked) mlState.selectedTables.add(item.table);
+      else mlState.selectedTables.delete(item.table);
+      count.textContent = `${mlState.selectedTables.size}/${mlState.tables.length}`;
+      updateMlExecuteButton();
+    });
+    checkTd.append(cb);
+
+    const nameTd = document.createElement('td');
+    nameTd.className = 'data-table__cell';
+    const strong = document.createElement('strong');
+    strong.className = 'item-name__title';
+    strong.textContent = item.table;
+    nameTd.append(strong);
+
+    const modeTd = document.createElement('td');
+    modeTd.className = 'data-table__cell';
+    const modeBadge = document.createElement('span');
+    modeBadge.className = 'status ' + (item.mode === 'column_duplicate' ? 'status--installed' : 'status--stopped');
+    modeBadge.textContent = item.mode;
+    modeTd.append(modeBadge);
+
+    const countTd = document.createElement('td');
+    countTd.className = 'data-table__cell';
+    countTd.textContent = String(item.columns.length);
+
+    const previewTd = document.createElement('td');
+    previewTd.className = 'data-table__cell';
+    const previewSpan = document.createElement('span');
+    previewSpan.className = 'ml-col-preview';
+    const sampleNames = item.columns.slice(0, 5).map(c => c.name);
+    previewSpan.textContent = sampleNames.join(', ') + (item.columns.length > 5 ? ', …' : '');
+    previewTd.append(previewSpan);
+
+    tr.append(checkTd, nameTd, modeTd, countTd, previewTd);
+    return tr;
+  });
+
+  body.replaceChildren(...rows);
+  updateMlExecuteButton();
+}
+
+async function loadMlDatabases(autoSelectAndScan = true) {
+  try {
+    const res = await window.api.multilangDatabases(mlConnConfig());
+    mlState.databases = res?.databases || [];
+    mlState.suggested = res?.suggested || '';
+    const input = document.querySelector('#ml-db-input');
+    if (autoSelectAndScan && !input.value.trim() && mlState.suggested) {
+      input.value = mlState.suggested;
+    }
+    renderMlDbMenu('');
+    if (autoSelectAndScan && input.value.trim()) {
+      await scanMultilang();
+    }
+  } catch (error) {
+    mlState.databases = [];
+    mlState.suggested = '';
+    renderMlDbMenu('');
+    setMlNotice('Không tải được danh sách CSDL trực tiếp: ' + error.message, true);
+    await scanMultilang();
+  }
+}
+
+async function scanMultilang() {
+  const db = document.querySelector('#ml-db-input').value.trim();
+  const sourceLang = mlSourceLang();
+  const badge = document.querySelector('#ml-scan-source-badge');
+  try {
+    const res = await window.api.multilangScan({
+      conn: mlConnConfig(),
+      database: db,
+      sourceLang
+    });
+    mlState.scanSource = res.source;
+    mlState.tables = res.tables || [];
+    mlState.selectedTables = new Set(mlState.tables.map(t => t.table));
+    if (res.source === 'database') {
+      badge.className = 'status status--running';
+      badge.textContent = 'CSDL trực tiếp: ' + res.database;
+      setMlNotice('');
+    } else {
+      badge.className = 'status status--stopped';
+      badge.textContent = 'Fallback: ' + (res.fallbackFile || 'database_null.sql');
+      setMlNotice(res.warning || 'Đang dùng cấu trúc dự phòng từ file SQL.', false);
+    }
+    renderMlTables();
+    renderMlPreview();
+  } catch (error) {
+    mlState.scanSource = '';
+    mlState.tables = [];
+    mlState.selectedTables.clear();
+    badge.className = 'status';
+    badge.textContent = 'Lỗi quét';
+    setMlNotice(error.message, true);
+    renderMlTables();
+    renderMlPreview();
+  }
+}
+
+function renderMlResult(result) {
+  const panel = document.querySelector('#ml-result-panel');
+  const summary = document.querySelector('#ml-result-summary');
+  const log = document.querySelector('#ml-result-log');
+  panel.hidden = false;
+  summary.textContent = `+${result.columnsCreated} cột mới · ${result.rowsUpdated} bản ghi cập nhật`;
+
+  const items = (result.details || []).map(entry => {
+    const box = document.createElement('div');
+    box.className = 'exec-log__item';
+    const head = document.createElement('div');
+    head.className = 'exec-log__head';
+    const tbl = document.createElement('span');
+    tbl.className = 'exec-log__table';
+    tbl.textContent = entry.table;
+    const mode = document.createElement('span');
+    mode.className = 'status ' + (entry.skippedReason ? 'status--stopped' : 'status--installed');
+    mode.textContent = entry.skippedReason ? 'Bỏ qua' : `${entry.columns.length} cột`;
+    head.append(tbl, mode);
+    box.append(head);
+
+    if (entry.skippedReason) {
+      const note = document.createElement('span');
+      note.className = 'exec-log__note';
+      note.textContent = entry.skippedReason;
+      box.append(note);
+    } else {
+      const colsWrap = document.createElement('div');
+      colsWrap.className = 'exec-log__cols';
+      for (const c of entry.columns) {
+        const tag = document.createElement('span');
+        tag.className = 'exec-log__col-tag' + (c.created ? ' exec-log__col-tag--created' : '');
+        tag.textContent = `${c.targetCol} (${c.created ? 'tạo mới' : 'đã có'}, +${c.rowsUpdated} dòng)`;
+        colsWrap.append(tag);
+      }
+      box.append(colsWrap);
+    }
+    return box;
+  });
+  log.replaceChildren(...items);
+}
+
+async function initMultilangView() {
+  if (!mlState.initialized) {
+    mlState.initialized = true;
+    const portInput = document.querySelector('#ml-port');
+    if (currentState?.settings?.mysqlPort) {
+      portInput.value = String(currentState.settings.mysqlPort);
+    }
+    renderMlTargetChips();
+    renderMlPreview();
+    await loadMlDatabases(true);
+  }
+}
+
+document.querySelector('#ml-toggle-conn').addEventListener('click', () => {
+  const box = document.querySelector('#ml-conn-settings');
+  box.hidden = !box.hidden;
+});
+document.querySelector('#ml-reload-dbs').addEventListener('click', () => loadMlDatabases(false));
+document.querySelector('#ml-scan-btn').addEventListener('click', scanMultilang);
+document.querySelector('#ml-rescan').addEventListener('click', scanMultilang);
+
+const mlDbInput = document.querySelector('#ml-db-input');
+const mlDbMenu = document.querySelector('#ml-db-menu');
+document.querySelector('#ml-db-toggle').addEventListener('click', () => {
+  mlDbMenu.hidden = !mlDbMenu.hidden;
+  if (!mlDbMenu.hidden) renderMlDbMenu(mlDbInput.value);
+});
+mlDbInput.addEventListener('focus', () => {
+  renderMlDbMenu(mlDbInput.value);
+  mlDbMenu.hidden = false;
+});
+mlDbInput.addEventListener('input', () => {
+  renderMlDbMenu(mlDbInput.value);
+  mlDbMenu.hidden = false;
+  updateMlExecuteButton();
+});
+mlDbInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    mlDbMenu.hidden = true;
+    scanMultilang();
+  }
+});
+document.addEventListener('click', event => {
+  if (!document.querySelector('#ml-db-combobox').contains(event.target)) {
+    mlDbMenu.hidden = true;
+  }
+});
+
+document.querySelector('#ml-source-mode-toggle').addEventListener('click', () => {
+  mlState.sourceCustomMode = !mlState.sourceCustomMode;
+  const select = document.querySelector('#ml-source-select');
+  const input = document.querySelector('#ml-source-input');
+  const toggle = document.querySelector('#ml-source-mode-toggle');
+  if (mlState.sourceCustomMode) {
+    input.value = select.value;
+    select.hidden = true;
+    input.hidden = false;
+    toggle.textContent = 'Chọn nhanh';
+    input.focus();
+  } else {
+    select.hidden = false;
+    input.hidden = true;
+    toggle.textContent = 'Tự gõ key';
+  }
+  renderMlPreview();
+  updateMlExecuteButton();
+});
+document.querySelector('#ml-source-select').addEventListener('change', () => {
+  scanMultilang();
+});
+document.querySelector('#ml-source-input').addEventListener('input', () => {
+  renderMlPreview();
+  updateMlExecuteButton();
+});
+document.querySelector('#ml-target-input').addEventListener('input', () => {
+  renderMlTargetChips();
+  renderMlPreview();
+  updateMlExecuteButton();
+});
+
+document.querySelector('#ml-select-all').addEventListener('click', () => {
+  mlState.selectedTables = new Set(mlState.tables.map(t => t.table));
+  renderMlTables();
+});
+document.querySelector('#ml-deselect-all').addEventListener('click', () => {
+  mlState.selectedTables.clear();
+  renderMlTables();
+});
+
+const mlConfirmDialog = document.querySelector('#ml-confirm-dialog');
+document.querySelector('#ml-execute').addEventListener('click', () => {
+  const db = document.querySelector('#ml-db-input').value.trim();
+  const src = mlSourceLang();
+  const tgt = mlTargetLang();
+  if (!db) { setMlNotice('Vui lòng chọn hoặc nhập CSDL.', true); return; }
+  if (!/^[a-z0-9_]{1,20}$/.test(src) || !/^[a-z0-9_]{1,20}$/.test(tgt)) {
+    setMlNotice('Mã ngôn ngữ chỉ được chứa a-z, 0-9 và _.', true);
+    return;
+  }
+  if (src === tgt) { setMlNotice('Mã ngôn ngữ đích phải khác ngôn ngữ gốc.', true); return; }
+  if (!mlState.selectedTables.size) { setMlNotice('Vui lòng chọn ít nhất một bảng.', true); return; }
+
+  document.querySelector('#ml-confirm-desc').textContent =
+    `Sẽ thực thi ALTER TABLE (nếu thiếu cột) và sao chép dữ liệu từ "${src}" sang "${tgt}" trên ${mlState.selectedTables.size} bảng của CSDL "${db}". Tiếp tục?`;
+  mlConfirmDialog.showModal();
+});
+document.querySelector('#ml-confirm-cancel').addEventListener('click', () => mlConfirmDialog.close());
+document.querySelector('#ml-confirm-abort').addEventListener('click', () => mlConfirmDialog.close());
+document.querySelector('#ml-confirm-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  mlConfirmDialog.close();
+  const payload = {
+    conn: mlConnConfig(),
+    database: document.querySelector('#ml-db-input').value.trim(),
+    sourceLang: mlSourceLang(),
+    targetLang: mlTargetLang(),
+    selectedTables: Array.from(mlState.selectedTables)
+  };
+  try {
+    const res = await window.api.multilangExecute(payload);
+    if (res) {
+      setMlNotice(`Hoàn tất: đã tạo ${res.columnsCreated} cột mới và sao chép ${res.rowsUpdated} bản ghi.`, false);
+      renderMlResult(res);
+      showNotice(`Đa ngôn ngữ hoàn tất: +${res.columnsCreated} cột, ${res.rowsUpdated} bản ghi.`);
+    }
+  } catch (error) {
+    setMlNotice(error.message, true);
+    showNotice(error.message, true);
+  }
+});
+
+const aiState = {
+  initialized: false,
+  history: [],
+  busy: false
+};
+
+function updateAiModeBadge(cfg) {
+  const badge = document.querySelector('#ai-mode-badge');
+  if (!cfg || cfg.provider === 'local' || !cfg.hasApiKey) {
+    badge.className = 'status status--installed';
+    badge.textContent = 'Offline Engine';
+  } else {
+    badge.className = 'status status--running';
+    badge.textContent = `${cfg.provider.toUpperCase()} · ${cfg.model}`;
+  }
+}
+
+function appendAiMessage({ role, content, tool = '', confirmData = null }) {
+  const list = document.querySelector('#ai-messages');
+  const bubble = document.createElement('article');
+  bubble.className = `ai-bubble ai-bubble--${role === 'user' ? 'user' : 'assistant'}`;
+
+  const meta = document.createElement('div');
+  meta.className = 'ai-bubble__meta';
+  const who = document.createElement('strong');
+  who.className = 'ai-bubble__sender';
+  who.textContent = role === 'user' ? 'Bạn' : 'Trợ lý AI';
+  meta.append(who);
+
+  if (tool) {
+    const tag = document.createElement('span');
+    tag.className = 'status status--installed';
+    tag.textContent = tool;
+    meta.append(tag);
+  }
+  bubble.append(meta);
+
+  const text = document.createElement('p');
+  text.className = 'ai-bubble__text';
+  text.textContent = content;
+  bubble.append(text);
+
+  if (confirmData) {
+    const actions = document.createElement('div');
+    actions.className = 'ai-bubble__actions';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'button button--primary button--compact';
+    okBtn.textContent = 'Xác nhận thực thi';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'button button--compact';
+    cancelBtn.textContent = 'Hủy';
+
+    okBtn.addEventListener('click', async () => {
+      okBtn.disabled = true;
+      cancelBtn.disabled = true;
+      try {
+        const res = await window.api.assistantChat({
+          confirmTool: confirmData.tool,
+          confirmArgs: confirmData.args
+        });
+        appendAiMessage({ role: 'assistant', content: res.message, tool: res.tool || confirmData.tool });
+        const st = await window.api.state();
+        if (st) render(st);
+      } catch (error) {
+        appendAiMessage({ role: 'assistant', content: 'Lỗi thực thi: ' + error.message });
+      }
+    });
+
+    cancelBtn.addEventListener('click', () => {
+      okBtn.disabled = true;
+      cancelBtn.disabled = true;
+      appendAiMessage({ role: 'assistant', content: 'Đã hủy thao tác theo yêu cầu.' });
+    });
+
+    actions.append(okBtn, cancelBtn);
+    bubble.append(actions);
+  }
+
+  list.append(bubble);
+  while (list.children.length > 50) list.firstElementChild.remove();
+  list.scrollTop = list.scrollHeight;
+}
+
+async function loadAiSettings() {
+  try {
+    const cfg = await window.api.assistantConfigGet();
+    document.querySelector('#ai-provider').value = cfg.provider || 'local';
+    document.querySelector('#ai-model').value = cfg.model || 'gemini-2.5-flash';
+    document.querySelector('#ai-base-url').value = cfg.baseUrl || 'https://api.openai.com/v1';
+    document.querySelector('#ai-key-status').textContent = cfg.hasApiKey ? `(Đã lưu: ${cfg.apiKeyPreview})` : '(Chưa có key)';
+    updateAiModeBadge(cfg);
+  } catch {}
+}
+
+async function initAssistantView() {
+  if (!aiState.initialized) {
+    aiState.initialized = true;
+    await loadAiSettings();
+    appendAiMessage({
+      role: 'assistant',
+      content: 'Xin chào! Tôi là Trợ lý AI của MyStack. Bạn có thể yêu cầu tôi bật/tắt dịch vụ, kiểm tra sức khỏe, xem log, quản lý sites, database, đồng bộ hosts hoặc quét/tạo đa ngôn ngữ. Gõ "giúp" để xem danh sách lệnh nhanh.'
+    });
+  }
+}
+
+async function sendAiPrompt(promptText) {
+  const prompt = promptText.trim();
+  if (!prompt || aiState.busy) return;
+  aiState.busy = true;
+  const sendBtn = document.querySelector('#ai-send');
+  sendBtn.disabled = true;
+  appendAiMessage({ role: 'user', content: prompt });
+  aiState.history.push({ role: 'user', content: prompt });
+  if (aiState.history.length > 30) aiState.history.splice(0, aiState.history.length - 30);
+
+  try {
+    const res = await window.api.assistantChat({
+      prompt,
+      history: aiState.history.slice(-8)
+    });
+    if (res.type === 'confirm') {
+      appendAiMessage({
+        role: 'assistant',
+        content: res.message,
+        tool: res.tool,
+        confirmData: { tool: res.tool, args: res.args }
+      });
+    } else {
+      appendAiMessage({
+        role: 'assistant',
+        content: res.message,
+        tool: res.tool || ''
+      });
+      aiState.history.push({ role: 'assistant', content: res.message });
+      if (aiState.history.length > 30) aiState.history.splice(0, aiState.history.length - 30);
+      if (res.uiAction?.view) {
+        switchView(res.uiAction.view);
+        if (res.uiAction.action === 'open_scaffold') {
+          document.querySelector('#open-scaffold-site')?.click();
+        }
+      }
+      const st = await window.api.state();
+      if (st) render(st);
+    }
+  } catch (error) {
+    appendAiMessage({ role: 'assistant', content: 'Lỗi: ' + error.message });
+  } finally {
+    aiState.busy = false;
+    sendBtn.disabled = false;
+    document.querySelector('#ai-input').focus();
+  }
+}
+
+document.querySelector('#ai-toggle-settings').addEventListener('click', () => {
+  const panel = document.querySelector('#ai-settings-panel');
+  panel.hidden = !panel.hidden;
+});
+document.querySelector('#ai-clear-chat').addEventListener('click', () => {
+  aiState.history = [];
+  document.querySelector('#ai-messages').replaceChildren();
+  appendAiMessage({
+    role: 'assistant',
+    content: 'Đã làm mới hội thoại. Bạn cần tôi hỗ trợ thao tác gì trên MyStack?'
+  });
+});
+document.querySelector('#ai-settings-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const payload = {
+    provider: document.querySelector('#ai-provider').value,
+    model: document.querySelector('#ai-model').value.trim(),
+    baseUrl: document.querySelector('#ai-base-url').value.trim(),
+    apiKey: document.querySelector('#ai-api-key').value
+  };
+  const saved = await mutate(() => window.api.assistantConfigSet(payload), 'Đã lưu cấu hình Trợ lý AI.');
+  if (saved) {
+    document.querySelector('#ai-api-key').value = '';
+    document.querySelector('#ai-key-status').textContent = saved.hasApiKey ? `(Đã lưu: ${saved.apiKeyPreview})` : '(Chưa có key)';
+    updateAiModeBadge(saved);
+    document.querySelector('#ai-settings-panel').hidden = true;
+  }
+});
+document.querySelector('#ai-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const input = document.querySelector('#ai-input');
+  const val = input.value;
+  input.value = '';
+  sendAiPrompt(val);
+});
+document.querySelectorAll('[data-ai-prompt]').forEach(btn => {
+  btn.addEventListener('click', () => sendAiPrompt(btn.dataset.aiPrompt || ''));
+});
+
+const deployState = {
+  initialized: false,
+  profiles: [],
+  lastDemoUrl: ''
+};
+
+function setDeployNotice(message = '', isError = false) {
+  const box = document.querySelector('#deploy-notice');
+  if (!message) {
+    box.hidden = true;
+    box.textContent = '';
+    box.className = 'notice';
+    return;
+  }
+  box.hidden = false;
+  box.textContent = message;
+  box.className = isError ? 'notice notice--error' : 'notice';
+}
+
+function readDeployFtpForm() {
+  return {
+    id: document.querySelector('#deploy-profile-select').value || '',
+    name: document.querySelector('#deploy-profile-name').value.trim(),
+    protocol: document.querySelector('#deploy-protocol').value,
+    host: document.querySelector('#deploy-host').value.trim(),
+    port: Number(document.querySelector('#deploy-port').value) || 21,
+    user: document.querySelector('#deploy-user').value.trim(),
+    password: document.querySelector('#deploy-pass').value,
+    remotePath: document.querySelector('#deploy-remote-path').value.trim() || '/public_html',
+    demoUrl: document.querySelector('#deploy-demo-url').value.trim(),
+    remoteDbHost: document.querySelector('#deploy-db-host').value.trim() || 'localhost',
+    remoteDbPort: Number(document.querySelector('#deploy-db-port').value) || 3306,
+    remoteDbName: document.querySelector('#deploy-db-name').value.trim(),
+    remoteDbUser: document.querySelector('#deploy-db-user').value.trim(),
+    remoteDbPass: document.querySelector('#deploy-db-pass').value,
+    importMode: document.querySelector('#deploy-import-mode').value || 'auto'
+  };
+}
+
+function fillDeployProfileForm(profile) {
+  document.querySelector('#deploy-profile-name').value = profile?.name || '';
+  document.querySelector('#deploy-protocol').value = profile?.protocol || 'ftp';
+  document.querySelector('#deploy-host').value = profile?.host || '';
+  document.querySelector('#deploy-port').value = String(profile?.port || 21);
+  document.querySelector('#deploy-user').value = profile?.user || '';
+  document.querySelector('#deploy-pass').value = profile?.password || '';
+  document.querySelector('#deploy-remote-path').value = profile?.remotePath || '/public_html';
+  document.querySelector('#deploy-demo-url').value = profile?.demoUrl || '';
+  document.querySelector('#deploy-db-host').value = profile?.remoteDbHost || 'localhost';
+  document.querySelector('#deploy-db-port').value = String(profile?.remoteDbPort || 3306);
+  document.querySelector('#deploy-db-name').value = profile?.remoteDbName || '';
+  document.querySelector('#deploy-db-user').value = profile?.remoteDbUser || '';
+  document.querySelector('#deploy-db-pass').value = profile?.remoteDbPass || '';
+  document.querySelector('#deploy-import-mode').value = profile?.importMode || 'auto';
+}
+
+function renderDeployProfiles(selectedId = '') {
+  const select = document.querySelector('#deploy-profile-select');
+  const opts = [
+    (() => {
+      const o = document.createElement('option');
+      o.value = '';
+      o.textContent = '— Hồ sơ mới —';
+      return o;
+    })(),
+    ...deployState.profiles.map(p => {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = `${p.name} (${p.host})`;
+      return o;
+    })
+  ];
+  select.replaceChildren(...opts);
+  if (selectedId && deployState.profiles.some(p => p.id === selectedId)) {
+    select.value = selectedId;
+  }
+}
+
+async function refreshDeployMeta(directory) {
+  const badge = document.querySelector('#deploy-env-badge');
+  if (!directory) {
+    badge.textContent = 'Chưa chọn';
+    return;
+  }
+  try {
+    const meta = await window.api.deployMeta(directory);
+    badge.className = 'status ' + (meta.hasEnv ? 'status--running' : 'status--installed');
+    badge.textContent = meta.hasEnv ? 'Có .env' : 'Không có .env';
+    if (meta.suggestedDb) {
+      const dbSelect = document.querySelector('#deploy-local-db');
+      if ([...dbSelect.options].some(o => o.value === meta.suggestedDb)) {
+        dbSelect.value = meta.suggestedDb;
+      }
+    }
+  } catch {
+    badge.textContent = 'Không đọc được';
+  }
+}
+
+async function initDeployView() {
+  const siteSelect = document.querySelector('#deploy-site-select');
+  const sitesList = currentState?.sites || [];
+  const siteOpts = sitesList.map(s => {
+    const o = document.createElement('option');
+    o.value = s.directory;
+    o.textContent = `${s.name} (${s.domain})`;
+    return o;
+  });
+  if (!siteOpts.length) {
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = 'Chưa có site nào trong www';
+    siteOpts.push(o);
+  }
+  const prevSite = siteSelect.value;
+  siteSelect.replaceChildren(...siteOpts);
+  if (prevSite && sitesList.some(s => s.directory === prevSite)) {
+    siteSelect.value = prevSite;
+  }
+  const pathInput = document.querySelector('#deploy-project-path');
+  if (!pathInput.value && siteSelect.value) {
+    pathInput.value = siteSelect.value;
+  }
+
+  const dbSelect = document.querySelector('#deploy-local-db');
+  try {
+    const dbs = await window.api.databases();
+    const dbOpts = [
+      (() => {
+        const o = document.createElement('option');
+        o.value = '';
+        o.textContent = '— Không export database —';
+        return o;
+      })(),
+      ...(dbs || []).map(name => {
+        const o = document.createElement('option');
+        o.value = name;
+        o.textContent = name;
+        return o;
+      })
+    ];
+    dbSelect.replaceChildren(...dbOpts);
+  } catch {}
+
+  if (!deployState.initialized) {
+    deployState.initialized = true;
+    try {
+      deployState.profiles = await window.api.deployProfilesList();
+      renderDeployProfiles();
+      if (deployState.profiles.length) {
+        renderDeployProfiles(deployState.profiles[0].id);
+        fillDeployProfileForm(deployState.profiles[0]);
+      }
+    } catch {}
+  }
+
+  if (pathInput.value) {
+    await refreshDeployMeta(pathInput.value);
+  }
+}
+
+document.querySelector('#deploy-site-select').addEventListener('change', async event => {
+  const dir = event.target.value;
+  document.querySelector('#deploy-project-path').value = dir;
+  await refreshDeployMeta(dir);
+});
+
+document.querySelector('#deploy-pick-folder').addEventListener('click', async () => {
+  const picked = await window.api.pickFolder();
+  if (picked) {
+    document.querySelector('#deploy-project-path').value = picked;
+    await refreshDeployMeta(picked);
+  }
+});
+
+document.querySelector('#deploy-profile-select').addEventListener('change', event => {
+  const id = event.target.value;
+  const found = deployState.profiles.find(p => p.id === id);
+  fillDeployProfileForm(found || null);
+});
+
+document.querySelector('#deploy-profile-save').addEventListener('click', async () => {
+  const data = readDeployFtpForm();
+  if (!data.host) { setDeployNotice('Vui lòng nhập FTP Host trước khi lưu hồ sơ.', true); return; }
+  const saved = await mutate(() => window.api.deployProfilesSave(data), 'Đã lưu hồ sơ Host Demo.');
+  if (saved) {
+    deployState.profiles = await window.api.deployProfilesList();
+    renderDeployProfiles(saved.id);
+    setDeployNotice(`Đã lưu hồ sơ "${saved.name}".`, false);
+  }
+});
+
+document.querySelector('#deploy-profile-delete').addEventListener('click', async () => {
+  const id = document.querySelector('#deploy-profile-select').value;
+  if (!id) return;
+  deployState.profiles = await mutate(() => window.api.deployProfilesRemove(id), 'Đã xóa hồ sơ Host Demo.') || [];
+  renderDeployProfiles();
+  fillDeployProfileForm(null);
+});
+
+document.querySelector('#deploy-test-btn').addEventListener('click', async () => {
+  const ftp = readDeployFtpForm();
+  setDeployNotice('Đang kiểm tra kết nối FTP…', false);
+  try {
+    const res = await window.api.deployTest(ftp);
+    setDeployNotice(res.message, false);
+    showNotice(res.message);
+  } catch (error) {
+    setDeployNotice('Lỗi kết nối FTP: ' + error.message, true);
+    showNotice(error.message, true);
+  }
+});
+
+document.querySelector('#deploy-run-btn').addEventListener('click', async () => {
+  const projectDir = document.querySelector('#deploy-project-path').value.trim();
+  const ftp = readDeployFtpForm();
+  if (!projectDir) { setDeployNotice('Vui lòng chọn dự án cần đẩy lên host.', true); return; }
+  if (!ftp.host || !ftp.user) { setDeployNotice('Vui lòng nhập đầy đủ FTP Host và FTP User.', true); return; }
+
+  const progressBox = document.querySelector('#deploy-progress');
+  const progressBar = document.querySelector('#deploy-progress-bar');
+  const progressLabel = document.querySelector('#deploy-progress-label');
+  progressBox.hidden = false;
+  progressBar.value = 0;
+  progressLabel.textContent = 'Đang bắt đầu deploy…';
+  setDeployNotice('');
+
+  const runBtn = document.querySelector('#deploy-run-btn');
+  const syncDbBtn = document.querySelector('#deploy-sync-db-btn');
+  runBtn.disabled = true;
+  syncDbBtn.disabled = true;
+
+  try {
+    const res = await window.api.deployRun({
+      projectDir,
+      ftpConfig: ftp,
+      dbConfig: {
+        host: ftp.remoteDbHost,
+        port: ftp.remoteDbPort,
+        name: ftp.remoteDbName,
+        user: ftp.remoteDbUser,
+        pass: ftp.remoteDbPass
+      },
+      options: {
+        exportDb: document.querySelector('#deploy-export-db').checked,
+        autoImportDb: document.querySelector('#deploy-auto-import-db').checked,
+        cleanTables: document.querySelector('#deploy-clean-db').checked,
+        importMode: ftp.importMode,
+        localDbName: document.querySelector('#deploy-local-db').value,
+        uploadSql: true,
+        autoConfigEnv: document.querySelector('#deploy-auto-env').checked,
+        includeVendor: document.querySelector('#deploy-include-vendor').checked
+      }
+    });
+
+    const panel = document.querySelector('#deploy-result-panel');
+    const log = document.querySelector('#deploy-result-log');
+    const openBtn = document.querySelector('#deploy-open-demo');
+    panel.hidden = false;
+    deployState.lastDemoUrl = res.demoUrl || '';
+    openBtn.hidden = !deployState.lastDemoUrl;
+
+    const importLine = res.dbImportResult
+      ? `Đã nhập SQL vào DB Host (${res.dbImportResult.method}): ${res.dbImportResult.statements ? res.dbImportResult.statements + ' câu lệnh' : 'hoàn tất'}${res.dbImportResult.droppedTables ? ', đã xóa ' + res.dbImportResult.droppedTables + ' bảng cũ' : ''}.`
+      : '';
+
+    const lines = [
+      `Đã đẩy thành công ${res.uploadedFiles}/${res.totalFiles} tệp (${(res.totalBytes / 1024).toFixed(1)} KB) trong ${(res.durationMs / 1000).toFixed(1)}s.`,
+      res.exportedSqlFile ? `File SQL export local: ${res.exportedSqlFile}` : 'Không export database.',
+      importLine,
+      res.remoteSqlPath ? `File SQL đã đẩy lên host: ${res.remoteSqlPath}` : ''
+    ].filter(Boolean);
+
+    log.replaceChildren(...lines.map(text => {
+      const item = document.createElement('div');
+      item.className = 'exec-log__item';
+      const span = document.createElement('span');
+      span.className = 'exec-log__note';
+      span.textContent = text;
+      item.append(span);
+      return item;
+    }));
+
+    setDeployNotice(`Deploy hoàn tất! Đã đẩy ${res.uploadedFiles} tệp lên ${ftp.host}.`, false);
+    showNotice('Đã đẩy dự án lên Host Demo thành công.');
+  } catch (error) {
+    setDeployNotice('Deploy thất bại: ' + error.message, true);
+    showNotice(error.message, true);
+  } finally {
+    runBtn.disabled = false;
+    syncDbBtn.disabled = false;
+  }
+});
+
+document.querySelector('#deploy-sync-db-btn').addEventListener('click', async () => {
+  const projectDir = document.querySelector('#deploy-project-path').value.trim();
+  const localDbName = document.querySelector('#deploy-local-db').value;
+  const ftp = readDeployFtpForm();
+  if (!localDbName) { setDeployNotice('Vui lòng chọn Database Local cần xuất.', true); return; }
+  if (!ftp.remoteDbName || !ftp.remoteDbUser) { setDeployNotice('Vui lòng nhập đầy đủ DB Name và DB User của Host Demo.', true); return; }
+
+  const progressBox = document.querySelector('#deploy-progress');
+  const progressBar = document.querySelector('#deploy-progress-bar');
+  const progressLabel = document.querySelector('#deploy-progress-label');
+  progressBox.hidden = false;
+  progressBar.value = 0;
+  progressLabel.textContent = 'Đang xuất SQL local…';
+  setDeployNotice('');
+
+  const runBtn = document.querySelector('#deploy-run-btn');
+  const syncDbBtn = document.querySelector('#deploy-sync-db-btn');
+  runBtn.disabled = true;
+  syncDbBtn.disabled = true;
+
+  try {
+    const res = await window.api.deploySyncDb({
+      projectDir,
+      ftpConfig: ftp,
+      dbConfig: {
+        host: ftp.remoteDbHost,
+        port: ftp.remoteDbPort,
+        name: ftp.remoteDbName,
+        user: ftp.remoteDbUser,
+        pass: ftp.remoteDbPass
+      },
+      options: {
+        localDbName,
+        cleanTables: document.querySelector('#deploy-clean-db').checked,
+        importMode: ftp.importMode
+      }
+    });
+
+    const panel = document.querySelector('#deploy-result-panel');
+    const log = document.querySelector('#deploy-result-log');
+    const openBtn = document.querySelector('#deploy-open-demo');
+    panel.hidden = false;
+    deployState.lastDemoUrl = res.demoUrl || '';
+    openBtn.hidden = !deployState.lastDemoUrl;
+
+    const imp = res.dbImportResult || {};
+    const lines = [
+      `Đã xuất database local "${localDbName}" -> ${res.exportedSqlFile}`,
+      `Đã nhập vào DB Host "${ftp.remoteDbName}" (${imp.method || 'auto'}) trong ${(res.durationMs / 1000).toFixed(1)}s: ${imp.statements ? imp.statements + ' câu lệnh' : 'hoàn tất'}${imp.droppedTables ? ', đã xóa ' + imp.droppedTables + ' bảng cũ' : ''}.`
+    ];
+
+    log.replaceChildren(...lines.map(text => {
+      const item = document.createElement('div');
+      item.className = 'exec-log__item';
+      const span = document.createElement('span');
+      span.className = 'exec-log__note';
+      span.textContent = text;
+      item.append(span);
+      return item;
+    }));
+
+    setDeployNotice(`Đã xuất và nhập xong database "${localDbName}" lên Host Demo!`, false);
+    showNotice('Đã xuất & nhập SQL lên Host Demo thành công.');
+  } catch (error) {
+    setDeployNotice('Xuất & nhập DB thất bại: ' + error.message, true);
+    showNotice(error.message, true);
+  } finally {
+    runBtn.disabled = false;
+    syncDbBtn.disabled = false;
+  }
+});
+
+document.querySelector('#deploy-open-demo').addEventListener('click', () => {
+  if (deployState.lastDemoUrl) window.api.openUrl(deployState.lastDemoUrl);
+});
+
+window.api.onDeployProgress(progress => {
+  const box = document.querySelector('#deploy-progress');
+  const bar = document.querySelector('#deploy-progress-bar');
+  const label = document.querySelector('#deploy-progress-label');
+  box.hidden = false;
+  if (typeof progress.percent === 'number') bar.value = progress.percent;
+  if (progress.message) label.textContent = progress.message;
+});

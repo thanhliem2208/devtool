@@ -47,6 +47,32 @@
         </svg>
         <span class="navigation__label">Cơ sở dữ liệu</span>
       </button>
+      <button class="navigation__item" type="button" data-view="multilang">
+        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path class="icon__shape" d="M5 8l6 6"></path>
+          <path class="icon__shape" d="M4 14l6-6 2-3"></path>
+          <path class="icon__shape" d="M2 5h12"></path>
+          <path class="icon__shape" d="M7 2h1"></path>
+          <path class="icon__shape" d="M22 22l-5-10-5 10"></path>
+          <path class="icon__shape" d="M14 18h6"></path>
+        </svg>
+        <span class="navigation__label">Đa ngôn ngữ</span>
+      </button>
+      <button class="navigation__item" type="button" data-view="deploy">
+        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path class="icon__shape" d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline class="icon__shape" points="17 8 12 3 7 8"></polyline>
+          <line class="icon__shape" x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        <span class="navigation__label">Deploy FTP</span>
+      </button>
+      <button class="navigation__item" type="button" data-view="assistant">
+        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path class="icon__shape" d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path>
+          <path class="icon__shape" d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"></path>
+        </svg>
+        <span class="navigation__label">Trợ lý AI</span>
+      </button>
       <button class="navigation__item" type="button" data-view="tools">
         <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline class="icon__shape" points="4 17 10 11 4 5"></polyline>
@@ -471,7 +497,420 @@
 
       <div class="registry-errors" id="registry-errors" role="status"></div>
     </section>
+
+    <section class="tab-view" id="view-multilang" aria-labelledby="title-multilang" hidden>
+      <header class="page-header">
+        <div class="page-header__heading">
+          <h1 class="page-header__title" id="title-multilang">Đa ngôn ngữ CSDL</h1>
+          <p class="page-header__desc">Quét cấu trúc bảng, tự động thêm cột ngôn ngữ mới và sao chép dữ liệu từ ngôn ngữ gốc.</p>
+        </div>
+        <div class="page-header__actions">
+          <button class="button" id="ml-rescan" type="button">Quét lại CSDL</button>
+          <button class="button button--primary" id="ml-execute" type="button">Thực thi tạo đa ngôn ngữ</button>
+        </div>
+      </header>
+
+      <p class="notice" id="ml-notice" role="status" hidden></p>
+
+      <div class="multilang-layout">
+        <section class="panel" aria-labelledby="ml-conn-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="ml-conn-title">1. Chọn &amp; kết nối CSDL</h2>
+              <span class="status" id="ml-scan-source-badge">Chưa quét</span>
+            </div>
+            <div class="panel__controls">
+              <button class="button button--compact" id="ml-toggle-conn" type="button">Cấu hình kết nối</button>
+              <button class="button button--compact" id="ml-reload-dbs" type="button">Tải DS CSDL</button>
+            </div>
+          </header>
+
+          <div class="multilang-panel-body">
+            <div class="multilang-conn-grid" id="ml-conn-settings" hidden>
+              <label class="form-field" for="ml-host">
+                <span class="form-field__label">Host</span>
+                <input class="field" id="ml-host" type="text" value="127.0.0.1" placeholder="127.0.0.1">
+              </label>
+              <label class="form-field" for="ml-port">
+                <span class="form-field__label">Port</span>
+                <input class="field" id="ml-port" type="number" min="1" max="65535" value="3306">
+              </label>
+              <label class="form-field" for="ml-user">
+                <span class="form-field__label">User</span>
+                <input class="field" id="ml-user" type="text" value="root" placeholder="root">
+              </label>
+              <label class="form-field" for="ml-password">
+                <span class="form-field__label">Password</span>
+                <input class="field" id="ml-password" type="password" value="" placeholder="Để trống nếu không có">
+              </label>
+            </div>
+
+            <div class="multilang-db-row">
+              <div class="db-combobox" id="ml-db-combobox">
+                <label class="form-field" for="ml-db-input">
+                  <span class="form-field__label">Cơ sở dữ liệu mục tiêu (tìm kiếm hoặc nhập thủ công)</span>
+                  <div class="db-combobox__control">
+                    <input class="field db-combobox__input" id="ml-db-input" type="text" autocomplete="off" placeholder="Tìm hoặc nhập tên CSDL…">
+                    <button class="button button--quiet button--compact db-combobox__toggle" id="ml-db-toggle" type="button" aria-label="Mở danh sách CSDL">▾</button>
+                  </div>
+                </label>
+                <div class="db-combobox__menu" id="ml-db-menu" hidden></div>
+              </div>
+              <div class="multilang-db-actions">
+                <button class="button button--primary" id="ml-scan-btn" type="button">Quét bảng CSDL này</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="ml-lang-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="ml-lang-title">2. Cấu hình cặp ngôn ngữ &amp; xem trước</h2>
+            </div>
+          </header>
+
+          <div class="multilang-panel-body">
+            <div class="multilang-lang-grid">
+              <div class="multilang-lang-block">
+                <div class="multilang-lang-block__head">
+                  <span class="form-field__label">Ngôn ngữ gốc (Source)</span>
+                  <button class="button button--quiet button--compact" id="ml-source-mode-toggle" type="button">Tự gõ key</button>
+                </div>
+                <select class="field" id="ml-source-select" aria-label="Chọn ngôn ngữ gốc">
+                  <option class="field__option" value="vi">vi (Tiếng Việt)</option>
+                  <option class="field__option" value="en">en (English)</option>
+                  <option class="field__option" value="cn">cn (中文)</option>
+                </select>
+                <input class="field" id="ml-source-input" type="text" placeholder="Nhập mã ngôn ngữ gốc (vd: vi)" value="vi" hidden>
+              </div>
+
+              <div class="multilang-lang-block">
+                <div class="multilang-lang-block__head">
+                  <label class="form-field__label" for="ml-target-input">Mã ngôn ngữ cần tạo (Target Key)</label>
+                  <span class="item-name__sub">a-z, 0-9, _</span>
+                </div>
+                <input class="field" id="ml-target-input" type="text" placeholder="ví dụ: en, ja, ko…" value="en">
+                <div class="lang-chips" id="ml-target-chips" aria-label="Gợi ý mã ngôn ngữ"></div>
+              </div>
+            </div>
+
+            <div class="multilang-preview">
+              <span class="form-field__label">Xem trước cấu trúc cột mới</span>
+              <div class="preview-chips" id="ml-preview-chips"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="ml-tables-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="ml-tables-title">3. Danh sách bảng phát hiện</h2>
+              <span class="panel__count" id="ml-tables-count">0/0</span>
+            </div>
+            <div class="panel__controls">
+              <button class="button button--compact" id="ml-select-all" type="button">Chọn tất cả</button>
+              <button class="button button--compact" id="ml-deselect-all" type="button">Bỏ chọn</button>
+            </div>
+          </header>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead class="data-table__head">
+                <tr class="data-table__row">
+                  <th class="data-table__column data-table__column--check" scope="col">Chọn</th>
+                  <th class="data-table__column" scope="col">Tên bảng</th>
+                  <th class="data-table__column" scope="col">Chế độ</th>
+                  <th class="data-table__column" scope="col">Số cột</th>
+                  <th class="data-table__column" scope="col">Cột mẫu phát hiện</th>
+                </tr>
+              </thead>
+              <tbody class="data-table__body" id="ml-tables-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" id="ml-result-panel" aria-labelledby="ml-result-title" hidden>
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="ml-result-title">4. Kết quả thực thi</h2>
+              <span class="status status--running" id="ml-result-summary"></span>
+            </div>
+          </header>
+          <div class="multilang-panel-body">
+            <div class="exec-log" id="ml-result-log"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="tab-view" id="view-assistant" aria-labelledby="title-assistant" hidden>
+      <header class="page-header">
+        <div class="page-header__heading">
+          <h1 class="page-header__title" id="title-assistant">Trợ lý AI</h1>
+          <p class="page-header__desc">Điều khiển dịch vụ, sites, database, đa ngôn ngữ và công cụ MyStack bằng ngôn ngữ tự nhiên.</p>
+        </div>
+        <div class="page-header__actions">
+          <span class="status status--installed" id="ai-mode-badge">Offline Engine</span>
+          <button class="button" id="ai-toggle-settings" type="button">Cài đặt AI</button>
+          <button class="button button--quiet" id="ai-clear-chat" type="button">Xóa hội thoại</button>
+        </div>
+      </header>
+
+      <section class="panel" id="ai-settings-panel" aria-labelledby="ai-settings-title" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title" id="ai-settings-title">Cấu hình AI Provider (Tùy chọn)</h2>
+          </div>
+        </header>
+        <form class="ai-settings-form" id="ai-settings-form">
+          <label class="form-field" for="ai-provider">
+            <span class="form-field__label">Chế độ xử lý</span>
+            <select class="field" id="ai-provider" name="provider">
+              <option class="field__option" value="local">Offline Engine (Không cần API Key)</option>
+              <option class="field__option" value="gemini">Google Gemini API</option>
+              <option class="field__option" value="openai">OpenAI / Tương thích</option>
+            </select>
+          </label>
+          <label class="form-field" for="ai-model">
+            <span class="form-field__label">Model</span>
+            <input class="field" id="ai-model" name="model" type="text" placeholder="gemini-2.5-flash hoặc gpt-4o-mini">
+          </label>
+          <label class="form-field" for="ai-base-url">
+            <span class="form-field__label">Base URL (OpenAI-compatible)</span>
+            <input class="field" id="ai-base-url" name="baseUrl" type="url" placeholder="https://api.openai.com/v1">
+          </label>
+          <label class="form-field" for="ai-api-key">
+            <span class="form-field__label">API Key <span class="item-name__sub" id="ai-key-status"></span></span>
+            <input class="field" id="ai-api-key" name="apiKey" type="password" placeholder="Nhập API key mới (để trống để giữ nguyên)">
+          </label>
+          <div class="ai-settings-actions">
+            <button class="button button--primary" type="submit">Lưu cấu hình AI</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel ai-chat-panel" aria-labelledby="ai-chat-title">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title" id="ai-chat-title">Hội thoại điều khiển</h2>
+          </div>
+          <div class="ai-quick-chips" id="ai-quick-chips">
+            <button class="lang-chip" type="button" data-ai-prompt="Kiểm tra trạng thái hệ thống">Kiểm tra trạng thái</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Bật tất cả dịch vụ">Bật tất cả</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Liệt kê sites">Liệt kê sites</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Liệt kê database">Liệt kê DB</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Quét đa ngôn ngữ">Quét đa ngôn ngữ</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Đồng bộ hosts">Đồng bộ hosts</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Xem 20 dòng log apache">Log Apache</button>
+          </div>
+        </header>
+
+        <div class="ai-messages" id="ai-messages" role="log" aria-live="polite"></div>
+
+        <form class="ai-composer" id="ai-form">
+          <input class="field ai-composer__input" id="ai-input" type="text" autocomplete="off" placeholder="Nhập yêu cầu (vd: bật apache, liệt kê database, thêm ngôn ngữ en cho nasani_db…)">
+          <button class="button button--primary" id="ai-send" type="submit">Gửi</button>
+        </form>
+      </section>
+    </section>
+
+    <section class="tab-view" id="view-deploy" aria-labelledby="title-deploy" hidden>
+      <header class="page-header">
+        <div class="page-header__heading">
+          <h1 class="page-header__title" id="title-deploy">Deploy Host Demo (FTP)</h1>
+          <p class="page-header__desc">Tự động export database, cấu hình .env cho host demo (giữ nguyên local) và đẩy mã nguồn qua FTP/FTPS.</p>
+        </div>
+        <div class="page-header__actions">
+          <button class="button" id="deploy-test-btn" type="button">Kiểm tra FTP</button>
+          <button class="button" id="deploy-sync-db-btn" type="button">Chỉ xuất &amp; nhập DB lên Host</button>
+          <button class="button button--primary" id="deploy-run-btn" type="button">Đẩy lên Host Demo</button>
+        </div>
+      </header>
+
+      <p class="notice" id="deploy-notice" role="status" hidden></p>
+
+      <div class="install-progress" id="deploy-progress" hidden>
+        <label class="form-field__label" for="deploy-progress-bar" id="deploy-progress-label">Đang chuẩn bị…</label>
+        <progress class="install-progress__bar" id="deploy-progress-bar" max="100" value="0"></progress>
+      </div>
+
+      <div class="multilang-layout">
+        <section class="panel" aria-labelledby="deploy-project-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="deploy-project-title">1. Chọn dự án &amp; dữ liệu (Export Data)</h2>
+              <span class="status status--installed" id="deploy-env-badge">Chưa chọn</span>
+            </div>
+          </header>
+
+          <div class="multilang-panel-body">
+            <div class="deploy-grid-2">
+              <label class="form-field" for="deploy-site-select">
+                <span class="form-field__label">Dự án (Sites trong www)</span>
+                <div class="inline-create">
+                  <select class="field" id="deploy-site-select"></select>
+                  <button class="button" id="deploy-pick-folder" type="button">Chọn thư mục khác…</button>
+                </div>
+              </label>
+
+              <label class="form-field" for="deploy-local-db">
+                <span class="form-field__label">Database Local cần Export (.sql)</span>
+                <select class="field" id="deploy-local-db"></select>
+              </label>
+            </div>
+
+            <label class="form-field" for="deploy-project-path">
+              <span class="form-field__label">Đường dẫn mã nguồn sẽ đẩy lên host</span>
+              <input class="field" id="deploy-project-path" type="text" readonly>
+            </label>
+
+            <div class="deploy-checks">
+              <label class="check-item" for="deploy-export-db">
+                <input class="check-item__input" id="deploy-export-db" type="checkbox" checked>
+                <span class="check-item__label">Tự động export Database local (.sql)</span>
+              </label>
+              <label class="check-item" for="deploy-auto-import-db">
+                <input class="check-item__input" id="deploy-auto-import-db" type="checkbox" checked>
+                <span class="check-item__label">Tự động nhập SQL vừa xuất vào Database trên Host Demo</span>
+              </label>
+              <label class="check-item" for="deploy-clean-db">
+                <input class="check-item__input" id="deploy-clean-db" type="checkbox">
+                <span class="check-item__label">Xóa toàn bộ bảng cũ trên Host trước khi nhập SQL (Clean Import)</span>
+              </label>
+              <label class="check-item" for="deploy-auto-env">
+                <input class="check-item__input" id="deploy-auto-env" type="checkbox" checked>
+                <span class="check-item__label">Tự động cấu hình .env (DB &amp; APP_URL) cho Host Demo khi đẩy (giữ nguyên local)</span>
+              </label>
+              <label class="check-item" for="deploy-include-vendor">
+                <input class="check-item__input" id="deploy-include-vendor" type="checkbox">
+                <span class="check-item__label">Đẩy kèm thư mục vendor/ (bỏ chọn nếu host đã có hoặc chạy Composer)</span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="deploy-host-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="deploy-host-title">2. Cấu hình FTP &amp; Database Host Demo</h2>
+            </div>
+            <div class="panel__controls">
+              <select class="field field--compact" id="deploy-profile-select" aria-label="Chọn hồ sơ host đã lưu"></select>
+              <button class="button button--compact" id="deploy-profile-save" type="button">Lưu hồ sơ</button>
+              <button class="button button--compact button--danger" id="deploy-profile-delete" type="button">Xóa</button>
+            </div>
+          </header>
+
+          <div class="multilang-panel-body">
+            <div class="deploy-grid-4">
+              <label class="form-field" for="deploy-profile-name">
+                <span class="form-field__label">Tên hồ sơ</span>
+                <input class="field" id="deploy-profile-name" type="text" placeholder="Host Demo Nasani">
+              </label>
+              <label class="form-field" for="deploy-protocol">
+                <span class="form-field__label">Giao thức</span>
+                <select class="field" id="deploy-protocol">
+                  <option class="field__option" value="ftp">FTP (Port 21)</option>
+                  <option class="field__option" value="ftps">FTPS (Explicit TLS)</option>
+                </select>
+              </label>
+              <label class="form-field" for="deploy-host">
+                <span class="form-field__label">FTP Host / IP</span>
+                <input class="field" id="deploy-host" type="text" placeholder="ftp.example.com">
+              </label>
+              <label class="form-field" for="deploy-port">
+                <span class="form-field__label">Port</span>
+                <input class="field" id="deploy-port" type="number" min="1" max="65535" value="21">
+              </label>
+            </div>
+
+            <div class="deploy-grid-4">
+              <label class="form-field" for="deploy-user">
+                <span class="form-field__label">FTP User</span>
+                <input class="field" id="deploy-user" type="text" placeholder="username">
+              </label>
+              <label class="form-field" for="deploy-pass">
+                <span class="form-field__label">FTP Password</span>
+                <input class="field" id="deploy-pass" type="password" placeholder="••••••••">
+              </label>
+              <label class="form-field" for="deploy-remote-path">
+                <span class="form-field__label">Thư mục trên Host</span>
+                <input class="field" id="deploy-remote-path" type="text" value="/public_html" placeholder="/public_html">
+              </label>
+              <label class="form-field" for="deploy-demo-url">
+                <span class="form-field__label">URL Demo (APP_URL)</span>
+                <input class="field" id="deploy-demo-url" type="url" placeholder="https://demo.domain.com">
+              </label>
+            </div>
+
+            <div class="deploy-grid-4">
+              <label class="form-field" for="deploy-db-host">
+                <span class="form-field__label">DB Host (Demo)</span>
+                <input class="field" id="deploy-db-host" type="text" value="localhost" placeholder="localhost">
+              </label>
+              <label class="form-field" for="deploy-db-name">
+                <span class="form-field__label">DB Name (Demo)</span>
+                <input class="field" id="deploy-db-name" type="text" placeholder="demo_dbname">
+              </label>
+              <label class="form-field" for="deploy-db-user">
+                <span class="form-field__label">DB User (Demo)</span>
+                <input class="field" id="deploy-db-user" type="text" placeholder="demo_dbuser">
+              </label>
+              <label class="form-field" for="deploy-db-pass">
+                <span class="form-field__label">DB Password (Demo)</span>
+                <input class="field" id="deploy-db-pass" type="password" placeholder="••••••••">
+              </label>
+            </div>
+
+            <div class="deploy-grid-2">
+              <label class="form-field" for="deploy-db-port">
+                <span class="form-field__label">DB Port (Demo)</span>
+                <input class="field" id="deploy-db-port" type="number" min="1" max="65535" value="3306">
+              </label>
+              <label class="form-field" for="deploy-import-mode">
+                <span class="form-field__label">Phương thức nhập SQL lên Host</span>
+                <select class="field" id="deploy-import-mode">
+                  <option class="field__option" value="auto">Tự động (Ưu tiên PHP Bridge qua URL Demo)</option>
+                  <option class="field__option" value="php_bridge">PHP Bridge qua FTP + URL Demo (Shared Host)</option>
+                  <option class="field__option" value="direct_mysql">Kết nối trực tiếp Remote MySQL</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" id="deploy-result-panel" aria-labelledby="deploy-result-title" hidden>
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="deploy-result-title">3. Kết quả Deploy</h2>
+              <span class="status status--running" id="deploy-result-badge">Thành công</span>
+            </div>
+            <div class="panel__controls">
+              <button class="button button--primary button--compact" id="deploy-open-demo" type="button" hidden>Mở trang Demo ↗</button>
+            </div>
+          </header>
+          <div class="multilang-panel-body">
+            <div class="exec-log" id="deploy-result-log"></div>
+          </div>
+        </section>
+      </div>
+    </section>
   </main>
+
+  <dialog class="modal" id="ml-confirm-dialog" aria-labelledby="ml-confirm-title">
+    <form class="modal__box" id="ml-confirm-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="ml-confirm-title">Xác nhận thực thi đa ngôn ngữ</h2>
+        <button class="button button--quiet button--compact" id="ml-confirm-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <p class="modal__desc" id="ml-confirm-desc"></p>
+      <footer class="modal__actions">
+        <button class="button" id="ml-confirm-abort" type="button">Hủy</button>
+        <button class="button button--primary" type="submit">Xác nhận thực thi</button>
+      </footer>
+    </form>
+  </dialog>
 
   <dialog class="modal" id="install-dialog" aria-labelledby="install-title">
     <form class="modal__box" id="install-form">

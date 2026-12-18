@@ -41,7 +41,13 @@ FcgidMaxRequestLen 1073741824
 FcgidIOTimeout 300
 FcgidBusyTimeout 300
 FcgidConnectTimeout 300
+FcgidMaxProcesses 6
+FcgidMaxProcessesPerClass 3
+FcgidIdleTimeout 120
+FcgidProcessLifeTime 600
 FcgidPassHeader Authorization
+ThreadsPerChild 16
+MaxConnectionsPerChild 0
 EnableSendfile Off
 EnableMMAP Off
 AcceptFilter http none

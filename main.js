@@ -2,29 +2,45 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, ipcMain, shell, Menu, Tray, dialog } = require('electron');
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-default-apps');
+app.commandLine.appendSwitch('disable-extensions');
+app.commandLine.appendSwitch('disable-sync');
+app.commandLine.appendSwitch('disable-translate');
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
+app.commandLine.appendSwitch('metrics-recording-only');
+app.commandLine.appendSwitch('no-first-run');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=128');
 const { createPaths } = require('./core/paths');
 const { load: loadSettings, save: saveSettings, validate: validateSettings } = require('./core/settings');
 const { load: loadRegistry } = require('./core/registry');
 const { ServiceManager, resolveCommand } = require('./core/manager');
 const { render } = require('./core/template');
-const { installZip, installPhar, applyPostInstall, downloadArchive } = require('./core/installer');
 const { isRecord, validateServiceId, validateUrl, validateLogRequest } = require('./core/electron');
 const sites = require('./core/sites');
-const scaffold = require('./core/scaffold');
 const vhosts = require('./core/vhosts');
 const { syncHosts } = require('./core/hosts');
-const { openTerminal } = require('./core/terminal');
 const { createDatabaseApi, backupFilename, connectionOptions } = require('./core/database');
 const { prepareCertificates, existingCertificates, trustCA } = require('./core/ssl');
-const { exportProfile, importProfile, previewProfile, applyProfile: saveProfile } = require('./core/profile');
 const { runHealth } = require('./core/health');
 const { cleanupOrphans, rememberProcesses } = require('./core/ports');
+
+let installerMod, scaffoldMod, profileMod, terminalMod, multilangMod, assistantMod, deployMod;
+const getInstaller = () => (installerMod ??= require('./core/installer'));
+const getScaffold = () => (scaffoldMod ??= require('./core/scaffold'));
+const getProfile = () => (profileMod ??= require('./core/profile'));
+const getTerminal = () => (terminalMod ??= require('./core/terminal'));
+const getMultilang = () => (multilangMod ??= require('./core/multilang'));
+const getAssistant = () => (assistantMod ??= require('./core/assistant'));
+const getDeploy = () => (deployMod ??= require('./core/deploy'));
 
 const root = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirname(process.execPath) : __dirname);
 const paths = createPaths(root, __dirname);
 const hostsPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts');
 const pageUrl = pathToFileURL(path.join(__dirname, 'ui', 'index.html')).href;
-let settings, registry, services, manager, windowInstance, tray, timer;
+let settings, registry, services, manager, windowInstance, tray, timer, processTimer;
 let quitting = false;
 let quitReady = false;
 let busy = false;
@@ -32,6 +48,8 @@ let health = null;
 let pendingProfile = null;
 let startupNotice = '';
 let tracking = null;
+let mysqlVersionsCache = null;
+let mysqlVersionsCacheAt = 0;
 
 function state() {
   let siteData = [], hosts = [], siteError = '', hostsError = '', apacheNeedsRestart = false;
@@ -70,14 +88,25 @@ async function trackProcesses() {
   return tracking;
 }
 async function refreshHealth() { health = await runHealth({ paths, settings, services: registry.services, manager, hostsPath }); send('status', state()); return health; }
+function invalidateMysqlVersionsCache() {
+  mysqlVersionsCache = null;
+  mysqlVersionsCacheAt = 0;
+}
 function discoverMysqlVersions() {
+  if (mysqlVersionsCache && Date.now() - mysqlVersionsCacheAt < 5000) return mysqlVersionsCache;
   const mysqlRoot = path.join(paths.bin, 'mysql');
-  if (!fs.existsSync(mysqlRoot)) return ['mysql84'];
+  if (!fs.existsSync(mysqlRoot)) {
+    mysqlVersionsCache = ['mysql84'];
+    mysqlVersionsCacheAt = Date.now();
+    return mysqlVersionsCache;
+  }
   const found = fs.readdirSync(mysqlRoot, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && !entry.name.includes('..') && /^[a-zA-Z0-9._-]+$/.test(entry.name))
     .filter(entry => fs.existsSync(path.join(mysqlRoot, entry.name, 'bin', 'mysqld.exe')) || fs.existsSync(path.join(mysqlRoot, entry.name, 'mysqld.exe')))
     .map(entry => entry.name);
-  return found.length ? found : ['mysql84'];
+  mysqlVersionsCache = found.length ? found : ['mysql84'];
+  mysqlVersionsCacheAt = Date.now();
+  return mysqlVersionsCache;
 }
 function migrateLegacyDir(baseDir, targetName, markerRel) {
   fs.mkdirSync(baseDir, { recursive: true });
@@ -122,8 +151,8 @@ async function ensureApacheDeps() {
     const mod = services.get('mod_fcgid');
     if (!mod?.downloadUrl) throw new Error('Thiếu mod_fcgid (bin/mod_fcgid/mod_fcgid.so). Hãy cài mod_fcgid trước khi chạy Apache.');
     const archive = path.join(paths.downloads, 'mod_fcgid-' + Date.now() + '.zip');
-    await downloadArchive(mod.downloadUrl, archive);
-    await installZip(archive, path.resolve(root, mod.installDir || 'bin/mod_fcgid'), { zipRoot: mod.zipRoot, check: ['mod_fcgid.so'] });
+    await getInstaller().downloadArchive(mod.downloadUrl, archive);
+    await getInstaller().installZip(archive, path.resolve(root, mod.installDir || 'bin/mod_fcgid'), { zipRoot: mod.zipRoot, check: ['mod_fcgid.so'] });
   }
   const phpBase = path.join(paths.bin, 'php');
   fs.mkdirSync(phpBase, { recursive: true });
@@ -191,8 +220,8 @@ function serviceProfile() {
 async function openProfile() {
   const result = await dialog.showOpenDialog(windowInstance, { properties: ['openFile'], filters: [{ name: 'MyStack profile', extensions: ['json'] }] });
   if (result.canceled) return null;
-  pendingProfile = importProfile(result.filePaths[0]);
-  const preview = previewProfile(pendingProfile, new Set(registry.services.filter(isInstalled).map(service => service.id)));
+  pendingProfile = getProfile().importProfile(result.filePaths[0]);
+  const preview = getProfile().previewProfile(pendingProfile, new Set(registry.services.filter(isInstalled).map(service => service.id)));
   const custom = new Set(preview.services.filter(service => service.requiresApproval).map(service => service.id));
   preview.needsInstall = [...new Set([...preview.needsInstall, ...[pendingProfile.settings.phpRuntime, ...Object.values(pendingProfile.sites || {}).map(site => site.php)].filter(id => id && !registry.services.some(service => service.id === id && isInstalled(service)))])];
   preview.missingManifests = preview.needsInstall.filter(id => !services.has(id) && !custom.has(id));
@@ -201,15 +230,17 @@ async function openProfile() {
 async function applyProfile(value) {
   if (manager.children.size) throw new Error('Dừng dịch vụ trước khi nhập profile.');
   if (!pendingProfile || !Array.isArray(value?.approved) || value.approved.some(id => typeof id !== 'string')) throw new Error('Chọn và xem trước profile trước khi nhập.');
-  Object.assign(settings, saveProfile(paths, settings, pendingProfile, value.approved));
+  Object.assign(settings, getProfile().applyProfile(paths, settings, pendingProfile, value.approved));
   syncLoginItem(settings.launchAtLogin);
   pendingProfile = null;
+  invalidateMysqlVersionsCache();
   reloadRegistry();
   await refreshHealth();
   return state();
 }
 function reloadRegistry() {
   if (manager.children.size) throw new Error('Dừng dịch vụ trước khi nạp lại manifest.');
+  invalidateMysqlVersionsCache();
   registry = loadRegistry(paths); services = new Map(registry.services.map(service => [service.id, service]));
   manager.services = services; manager.states.clear();
   for (const service of registry.services) manager.states.set(service.id, 'stopped');
@@ -232,8 +263,9 @@ async function install(value) {
   if (service.format === 'phar') {
     const source = value.url || service.downloadUrl;
     if (!source) throw new Error('Thành phần này cần đường dẫn tải HTTPS.');
-    await installPhar(source, destination, progress => send('progress', { id, stage: 'download', ...progress }));
+    await getInstaller().installPhar(source, destination, progress => send('progress', { id, stage: 'download', ...progress }));
     send('progress', { id, stage: 'done' });
+    invalidateMysqlVersionsCache();
     return { warning: '' };
   }
   if (service.format === 'file') {
@@ -244,13 +276,14 @@ async function install(value) {
     if (!response.ok || new URL(response.url).protocol !== 'https:') throw new Error('Tải thành phần thất bại.');
     fs.writeFileSync(destination, Buffer.from(await response.arrayBuffer()));
     send('progress', { id, stage: 'done' });
+    invalidateMysqlVersionsCache();
     return { warning: '' };
   }
   let archive;
   if (value.url) {
     archive = path.join(paths.downloads, id + '-' + Date.now() + '.zip');
     let last = 0;
-    await downloadArchive(value.url, archive, progress => {
+    await getInstaller().downloadArchive(value.url, archive, progress => {
       if (Date.now() - last > 200) { last = Date.now(); send('progress', { id, stage: 'download', ...progress }); }
     });
   } else {
@@ -265,10 +298,11 @@ async function install(value) {
     return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : path.basename(file);
   }).filter(Boolean);
   if (!check.length) throw new Error('Manifest không có binary bên trong bin/' + id);
-  await installZip(archive, destination, { zipRoot: service.zipRoot, check });
+  await getInstaller().installZip(archive, destination, { zipRoot: service.zipRoot, check });
   let warning = '';
-  try { await applyPostInstall(service, root, settings, service.source && path.dirname(service.source) === paths.services ? __dirname : root); } catch (error) { warning = 'Đã cài binary; cấu hình bổ sung chưa xong: ' + error.message; }
+  try { await getInstaller().applyPostInstall(service, root, settings, service.source && path.dirname(service.source) === paths.services ? __dirname : root); } catch (error) { warning = 'Đã cài binary; cấu hình bổ sung chưa xong: ' + error.message; }
   send('progress', { id, stage: 'done' });
+  invalidateMysqlVersionsCache();
   return { warning };
 }
 function registerIpc() {
@@ -278,7 +312,7 @@ function registerIpc() {
   ipcMain.handle('profile:export', respond(async () => {
     const result = await dialog.showSaveDialog(windowInstance, { defaultPath: path.join(paths.root, 'mystack-profile.json'), filters: [{ name: 'MyStack profile', extensions: ['json'] }] });
     if (result.canceled) return null;
-    exportProfile(result.filePath, { settings, sites: fs.existsSync(paths.sites) ? JSON.parse(fs.readFileSync(paths.sites, 'utf8')) : {}, services: serviceProfile() });
+    getProfile().exportProfile(result.filePath, { settings, sites: fs.existsSync(paths.sites) ? JSON.parse(fs.readFileSync(paths.sites, 'utf8')) : {}, services: serviceProfile() });
     return result.filePath;
   }));
   ipcMain.handle('profile:preview', respond(() => openProfile()));
@@ -346,7 +380,7 @@ function registerIpc() {
       const parentDir = value.parentPath ? sites.resolveSiteDirectory(paths.www, value.parentPath) : paths.www;
       const destination = path.join(parentDir, name);
       if (fs.existsSync(destination)) throw new Error('Thư mục site đã tồn tại.');
-      await installZip(value.zipPath, destination);
+      await getInstaller().installZip(value.zipPath, destination);
       if (path.resolve(parentDir) !== path.resolve(paths.www)) {
         sites.set(paths.sites, paths.www, settings, services, { name, path: destination });
       }
@@ -378,18 +412,18 @@ function registerIpc() {
   ipcMain.handle('scaffold:info', respond(() => ({
     www: paths.www,
     sqlSamplesDir: paths.sqlSamples,
-    ...scaffold.listParents(paths.www),
-    sources: scaffold.listSources(paths.www, path.join(paths.www, 'toolv2'), paths.sqlSamples),
-    randomKey: scaffold.randomKey(),
+    ...getScaffold().listParents(paths.www),
+    sources: getScaffold().listSources(paths.www, path.join(paths.www, 'toolv2'), paths.sqlSamples),
+    randomKey: getScaffold().randomKey(),
     mysqlPort: settings.mysqlPort,
     apachePort: settings.apachePort,
     apacheSslPort: settings.apacheSslPort,
     httpsAllSites: Boolean(settings.httpsAllSites),
     tld: settings.tld
   })));
-  ipcMain.handle('scaffold:envTemplate', respond(sourcePath => scaffold.readEnvTemplate(typeof sourcePath === 'string' ? sourcePath : '')));
+  ipcMain.handle('scaffold:envTemplate', respond(sourcePath => getScaffold().readEnvTemplate(typeof sourcePath === 'string' ? sourcePath : '')));
   ipcMain.handle('scaffold:create', respond(value => exclusive(async () => {
-    const result = await scaffold.scaffoldProject({
+    const result = await getScaffold().scaffoldProject({
       www: paths.www,
       parent: value?.parent || '',
       projectName: value?.projectName || '',
@@ -467,7 +501,7 @@ function registerIpc() {
   }));
   ipcMain.handle('terminal:open', respond(name => {
     if (manager.children.size) throw new Error('Dừng các dịch vụ trước khi mở terminal.');
-    return openTerminal(paths, settings, services, name);
+    return getTerminal().openTerminal(paths, settings, services, name);
   }));
   ipcMain.handle('database:list', respond(() => databaseApi().list()));
   ipcMain.handle('database:create', respond(value => exclusive(async () => (await databaseApi().create(value?.name)).trim())));
@@ -483,6 +517,344 @@ function registerIpc() {
     await databaseApi().restore(value?.name, result.filePaths[0], progress => send('database-progress', { operation: 'restore', ...progress }));
     return { name: value?.name };
   })));
+  ipcMain.handle('multilang:databases', respond(async value => {
+    const ml = getMultilang();
+    const clientExe = ml.resolveClientExecutable(paths, settings);
+    const conn = { port: settings.mysqlPort || 3306, ...(isRecord(value) ? value : {}) };
+    const result = await ml.listDatabases(clientExe, conn);
+    return { ...result, defaultPort: settings.mysqlPort || 3306 };
+  }));
+  ipcMain.handle('multilang:scan', respond(async value => {
+    const ml = getMultilang();
+    const req = isRecord(value) ? value : {};
+    let clientExe = '';
+    try { clientExe = ml.resolveClientExecutable(paths, settings); } catch {}
+    const conn = { port: settings.mysqlPort || 3306, ...(isRecord(req.conn) ? req.conn : {}) };
+    const fallbackSqlPath = path.join(paths.sqlSamples, 'database_null.sql');
+    return ml.scanLanguageFields({
+      clientExe,
+      conn,
+      database: req.database || '',
+      sourceLang: req.sourceLang || 'vi',
+      fallbackSqlPath
+    });
+  }));
+  ipcMain.handle('multilang:execute', respond(value => exclusive(async () => {
+    const ml = getMultilang();
+    const req = isRecord(value) ? value : {};
+    const clientExe = ml.resolveClientExecutable(paths, settings);
+    const conn = { port: settings.mysqlPort || 3306, ...(isRecord(req.conn) ? req.conn : {}) };
+    return ml.executeMultiLanguage({
+      clientExe,
+      conn,
+      database: req.database,
+      sourceLang: req.sourceLang,
+      targetLang: req.targetLang,
+      selectedTables: req.selectedTables
+    });
+  })));
+  ipcMain.handle('assistant:config:get', respond(() => {
+    const ai = getAssistant();
+    const cfg = ai.loadAiConfig(path.join(paths.data, 'ai-config.json'));
+    return ai.maskAiConfig(cfg);
+  }));
+  ipcMain.handle('assistant:config:set', respond(value => {
+    const ai = getAssistant();
+    const file = path.join(paths.data, 'ai-config.json');
+    const prev = ai.loadAiConfig(file);
+    const req = isRecord(value) ? value : {};
+    const next = ai.saveAiConfig(file, {
+      provider: req.provider ?? prev.provider,
+      apiKey: typeof req.apiKey === 'string' && req.apiKey.trim() ? req.apiKey.trim() : (req.clearKey ? '' : prev.apiKey),
+      model: req.model ?? prev.model,
+      baseUrl: req.baseUrl ?? prev.baseUrl
+    });
+    return ai.maskAiConfig(next);
+  }));
+  ipcMain.handle('assistant:chat', respond(async value => {
+    const ai = getAssistant();
+    const req = isRecord(value) ? value : {};
+    const cfg = ai.loadAiConfig(path.join(paths.data, 'ai-config.json'));
+    const executeTool = async (tool, args = {}, confirmed = false) => {
+      if (tool === 'drop_database' && !confirmed) {
+        return {
+          type: 'confirm',
+          tool,
+          args,
+          message: `Bạn có chắc chắn muốn XÓA VĨNH VIỄN database "${args.name}" không?`
+        };
+      }
+      if (tool === 'multilang_execute' && !confirmed) {
+        return {
+          type: 'confirm',
+          tool,
+          args,
+          message: `Xác nhận chạy ALTER TABLE & sao chép dữ liệu từ "${args.sourceLang || 'vi'}" sang "${args.targetLang}" trên CSDL "${args.database}"?`
+        };
+      }
+      if (tool === 'get_status') {
+        const st = state();
+        const health = await runHealth(paths, settings, services, manager, st.sites);
+        const running = st.services.filter(s => s.state === 'running').map(s => s.id);
+        const issues = health.checks.filter(c => !c.ok).map(c => `- ${c.label}: ${c.detail}`);
+        return {
+          type: 'result',
+          tool,
+          message: [
+            `Dịch vụ đang chạy: ${running.length ? running.join(', ') : 'Không có'}`,
+            `Sites: ${st.sites.length} · PHP mặc định: ${settings.phpRuntime} · DB: ${settings.databaseServer} (:${settings.mysqlPort})`,
+            `Sức khỏe: ${health.ok ? 'Tốt' : 'Có cảnh báo'}`,
+            ...(issues.length ? issues : [])
+          ].join('\n')
+        };
+      }
+      if (tool === 'start_all') {
+        await exclusive(() => startAll());
+        return { type: 'result', tool, message: 'Đã khởi động tất cả dịch vụ đã cài đặt.' };
+      }
+      if (tool === 'stop_all') {
+        await exclusive(() => manager.stopAll());
+        return { type: 'result', tool, message: 'Đã dừng tất cả dịch vụ đang chạy.' };
+      }
+      if (tool === 'start_service') {
+        const id = validateServiceId(args.id, services);
+        await exclusive(() => startService(id));
+        return { type: 'result', tool, message: `Đã khởi động dịch vụ ${id}.` };
+      }
+      if (tool === 'stop_service') {
+        const id = validateServiceId(args.id, services);
+        await exclusive(() => manager.stop(id));
+        return { type: 'result', tool, message: `Đã dừng dịch vụ ${id}.` };
+      }
+      if (tool === 'restart_service') {
+        const id = validateServiceId(args.id, services);
+        await exclusive(() => restartService(id));
+        return { type: 'result', tool, message: `Đã khởi động lại dịch vụ ${id}.` };
+      }
+      if (tool === 'get_logs') {
+        const id = validateServiceId(args.id || 'apache', services);
+        const count = Number.isInteger(args.count) ? Math.min(500, Math.max(5, args.count)) : 30;
+        const lines = manager.logs(id, count);
+        return {
+          type: 'result',
+          tool,
+          message: lines.length ? `${lines.length} dòng log gần nhất của ${id}:\n${lines.join('\n')}` : `Chưa có log cho ${id}.`
+        };
+      }
+      if (tool === 'list_sites') {
+        const list = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+        if (!list.length) return { type: 'result', tool, message: 'Chưa có site nào trong thư mục www.' };
+        const lines = list.map(s => `• ${s.domain} (${s.type || 'php'}, ${s.phpRuntime}) -> ${s.directory}`);
+        return { type: 'result', tool, message: `Danh sách ${list.length} site:\n${lines.join('\n')}` };
+      }
+      if (tool === 'create_site') {
+        const result = await exclusive(async () => {
+          const created = sites.createPlainSite(paths.www, paths.sites, args.name, settings.tld, settings.phpRuntime, args.mode === 'public' ? 'public' : 'plain');
+          await applyApacheRuntime();
+          return created;
+        });
+        return { type: 'result', tool, message: `Đã tạo site "${result.name}" tại ${result.directory}.` };
+      }
+      if (tool === 'open_site') {
+        const site = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(item => item.name === args.name);
+        if (!site) throw new Error(`Không tìm thấy site "${args.name}".`);
+        await shell.openPath(site.directory);
+        return { type: 'result', tool, message: `Đã mở thư mục site ${site.name}.` };
+      }
+      if (tool === 'sync_hosts') {
+        await exclusive(async () => {
+          const list = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+          await syncHosts(hostsPath, list);
+        });
+        return { type: 'result', tool, message: 'Đã đồng bộ file Windows hosts.' };
+      }
+      if (tool === 'trust_ca') {
+        await exclusive(() => trustCA(paths));
+        return { type: 'result', tool, message: 'Đã cài đặt và tin cậy chứng chỉ SSL gốc (CA).' };
+      }
+      if (tool === 'list_databases') {
+        const list = await databaseApi().list();
+        return {
+          type: 'result',
+          tool,
+          message: list.length ? `Danh sách ${list.length} database:\n${list.map(d => `• ${d}`).join('\n')}` : 'Chưa có database nào.'
+        };
+      }
+      if (tool === 'create_database') {
+        await exclusive(() => databaseApi().create(args.name));
+        return { type: 'result', tool, message: `Đã tạo database "${args.name}".` };
+      }
+      if (tool === 'backup_database') {
+        const file = path.join(paths.backups, backupFilename(args.name));
+        const res = await exclusive(() => databaseApi().backup(args.name, file));
+        return { type: 'result', tool, message: `Đã sao lưu database "${args.name}" tới ${path.relative(root, res)}.` };
+      }
+      if (tool === 'drop_database') {
+        await exclusive(() => databaseApi().drop(args.name, args.name));
+        return { type: 'result', tool, message: `Đã xóa database "${args.name}".` };
+      }
+      if (tool === 'multilang_scan') {
+        const ml = getMultilang();
+        let clientExe = '';
+        try { clientExe = ml.resolveClientExecutable(paths, settings); } catch {}
+        const conn = { port: settings.mysqlPort || 3306 };
+        let db = args.database || '';
+        if (!db && clientExe) {
+          try { db = (await ml.listDatabases(clientExe, conn)).suggested; } catch {}
+        }
+        const scan = await ml.scanLanguageFields({
+          clientExe,
+          conn,
+          database: db,
+          sourceLang: args.sourceLang || 'vi',
+          fallbackSqlPath: path.join(paths.sqlSamples, 'database_null.sql')
+        });
+        const summary = scan.tables.map(t => `• ${t.table} [${t.mode}] (${t.columns.length} cột)`).join('\n');
+        return {
+          type: 'result',
+          tool,
+          message: `Nguồn: ${scan.source === 'database' ? scan.database : scan.fallbackFile} · Tìm thấy ${scan.tables.length} bảng:\n${summary || 'Không có bảng phù hợp.'}`
+        };
+      }
+      if (tool === 'multilang_execute') {
+        const ml = getMultilang();
+        const clientExe = ml.resolveClientExecutable(paths, settings);
+        const conn = { port: settings.mysqlPort || 3306 };
+        const scan = await ml.scanLanguageFields({
+          clientExe,
+          conn,
+          database: args.database,
+          sourceLang: args.sourceLang || 'vi'
+        });
+        const selectedTables = Array.isArray(args.selectedTables) && args.selectedTables.length
+          ? args.selectedTables
+          : scan.tables.map(t => t.table);
+        const res = await exclusive(() => ml.executeMultiLanguage({
+          clientExe,
+          conn,
+          database: args.database,
+          sourceLang: args.sourceLang || 'vi',
+          targetLang: args.targetLang,
+          selectedTables
+        }));
+        return {
+          type: 'result',
+          tool,
+          message: `Hoàn tất đa ngôn ngữ trên "${res.database}" (${res.sourceLang} ➔ ${res.targetLang}): đã tạo ${res.columnsCreated} cột mới và sao chép ${res.rowsUpdated} bản ghi.`
+        };
+      }
+      if (tool === 'open_path') {
+        const target = paths[args.key];
+        if (!target) throw new Error('Thư mục không hợp lệ.');
+        await shell.openPath(target);
+        return { type: 'result', tool, message: `Đã mở thư mục ${args.key}.` };
+      }
+      if (tool === 'open_config') {
+        const phpIni = path.join(paths.bin, 'php', settings.phpRuntime, 'php.ini');
+        const dbIni = settings.databaseServer === 'mysql'
+          ? path.join(paths.runtime, 'mysql', 'my.ini')
+          : path.join(paths.runtime, 'mariadb', 'my.ini');
+        const map = {
+          'php.ini': phpIni,
+          'httpd.conf': path.join(paths.runtime, 'apache', 'httpd.conf'),
+          'vhosts.conf': path.join(paths.runtime, 'apache', 'vhosts.conf'),
+          'my.ini': dbIni,
+          'hosts': hostsPath
+        };
+        const file = map[args.key];
+        if (!file || !fs.existsSync(file)) throw new Error(`Chưa tìm thấy tệp ${args.key}.`);
+        await shell.openPath(file);
+        return { type: 'result', tool, message: `Đã mở tệp cấu hình ${args.key}.` };
+      }
+      if (tool === 'open_url') {
+        const url = args.target === 'mailpit'
+          ? 'http://127.0.0.1:8025'
+          : `http://127.0.0.1:${settings.apachePort}/phpmyadmin`;
+        await shell.openExternal(url);
+        return { type: 'result', tool, message: `Đã mở ${url}.` };
+      }
+      if (tool === 'navigate_ui') {
+        return {
+          type: 'result',
+          tool,
+          uiAction: args,
+          message: args.action === 'open_scaffold' ? 'Đã mở hộp thoại Tạo nhanh dự án.' : `Đã chuyển sang tab ${args.view}.`
+        };
+      }
+      throw new Error(`Tool không hỗ trợ: ${tool}`);
+    };
+
+    if (req.confirmTool) {
+      return executeTool(req.confirmTool, req.confirmArgs || {}, true);
+    }
+
+    const prompt = String(req.prompt || '').trim();
+    const st = state();
+    const contextSummary = `Dịch vụ: ${st.services.map(s => `${s.id}=${s.state}`).join(', ')}; Sites: ${st.sites.length}; DB: ${settings.databaseServer}:${settings.mysqlPort}; PHP: ${settings.phpRuntime}`;
+    let decision;
+    if (cfg.provider !== 'local' && cfg.apiKey) {
+      decision = await ai.callRemoteLlm(cfg, prompt, req.history || [], contextSummary);
+    } else {
+      decision = ai.parseLocalIntent(prompt);
+    }
+
+    if (decision.type === 'reply') {
+      return { type: 'reply', message: decision.message };
+    }
+    const execRes = await executeTool(decision.tool, decision.args, false);
+    if (decision.preface && execRes.message) {
+      execRes.message = `${decision.preface}\n\n${execRes.message}`;
+    }
+    return execRes;
+  }));
+  ipcMain.handle('deploy:profiles:list', respond(() => getDeploy().loadProfiles(path.join(paths.data, 'deploy-profiles.json'))));
+  ipcMain.handle('deploy:profiles:save', respond(value => getDeploy().upsertProfile(path.join(paths.data, 'deploy-profiles.json'), isRecord(value) ? value : {})));
+  ipcMain.handle('deploy:profiles:remove', respond(id => getDeploy().removeProfile(path.join(paths.data, 'deploy-profiles.json'), id)));
+  ipcMain.handle('deploy:meta', respond(value => {
+    const req = isRecord(value) ? value : {};
+    if (!req.directory) throw new Error('Thiếu đường dẫn dự án.');
+    return getDeploy().readProjectDeployMeta(path.resolve(req.directory));
+  }));
+  ipcMain.handle('deploy:test', respond(value => getDeploy().testFtpConnection(isRecord(value) ? value : {})));
+  ipcMain.handle('deploy:run', respond(value => exclusive(async () => {
+    const req = isRecord(value) ? value : {};
+    if (!req.projectDir) throw new Error('Vui lòng chọn dự án cần đẩy lên host.');
+    let clientExe = '';
+    try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
+    const res = await getDeploy().deployProject({
+      projectDir: path.resolve(req.projectDir),
+      ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+      dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
+      options: isRecord(req.options) ? req.options : {},
+      databaseApi: databaseApi(),
+      backupsDir: paths.backups,
+      clientExe,
+      onProgress: progress => send('deploy-progress', progress)
+    });
+    return {
+      ...res,
+      exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
+    };
+  })));
+  ipcMain.handle('deploy:syncDb', respond(value => exclusive(async () => {
+    const req = isRecord(value) ? value : {};
+    let clientExe = '';
+    try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
+    const res = await getDeploy().syncDatabaseToHost({
+      projectDir: req.projectDir ? path.resolve(req.projectDir) : '',
+      ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+      dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
+      options: isRecord(req.options) ? req.options : {},
+      databaseApi: databaseApi(),
+      backupsDir: paths.backups,
+      clientExe,
+      onProgress: progress => send('deploy-progress', progress)
+    });
+    return {
+      ...res,
+      exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
+    };
+  })));
   ipcMain.handle('quit', respond(() => { app.quit(); }));
 }
 function syncLoginItem(enabled) {
@@ -490,23 +862,26 @@ function syncLoginItem(enabled) {
   app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
 }
 function showWindow() {
-  if (!windowInstance || windowInstance.isDestroyed()) return;
+  if (!windowInstance || windowInstance.isDestroyed()) {
+    createWindow(true);
+    return;
+  }
   if (windowInstance.isMinimized()) windowInstance.restore();
   windowInstance.show(); windowInstance.focus();
 }
-function createWindow() {
-  windowInstance = new BrowserWindow({ width: 1180, height: 760, minWidth: 640, minHeight: 480, show: false, backgroundColor: '#070a11', titleBarStyle: 'hidden', titleBarOverlay: { color: '#0b0e16', symbolColor: '#94a3b8', height: 34 }, icon: path.join(__dirname, 'assets', 'icon.ico'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') } });
+function createWindow(showNow = false) {
+  windowInstance = new BrowserWindow({ width: 1180, height: 760, minWidth: 640, minHeight: 480, show: false, backgroundColor: '#070a11', titleBarStyle: 'hidden', titleBarOverlay: { color: '#0b0e16', symbolColor: '#94a3b8', height: 34 }, icon: path.join(__dirname, 'assets', 'icon.ico'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, enableWebSQL: false, preload: path.join(__dirname, 'preload.js') } });
   windowInstance.removeMenu();
   windowInstance.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   windowInstance.webContents.on('will-navigate', event => event.preventDefault());
   windowInstance.on('close', event => {
     if (busy) { event.preventDefault(); send('notice', 'Đợi thao tác hiện tại hoàn tất trước khi đóng cửa sổ.'); }
-    else if (!quitting && settings.closeToTray && tray) { event.preventDefault(); windowInstance.hide(); }
   });
-  windowInstance.once('ready-to-show', () => { if (!settings.startMinimized || !tray) showWindow(); });
+  windowInstance.on('closed', () => { windowInstance = null; });
+  windowInstance.once('ready-to-show', () => { if (showNow || !settings.startMinimized || !tray) showWindow(); });
   windowInstance.loadURL(pageUrl);
 }
-function trayAction(action) { exclusive(action).catch(error => { send('notice', error.message); showWindow(); }); }
+function trayAction(action) { exclusive(action).catch(error => { showWindow(); send('notice', error.message); }); }
 function createTray() {
   tray = new Tray(path.join(__dirname, 'assets', 'icon.ico'));
   tray.setToolTip('MyStack');
@@ -526,8 +901,16 @@ else {
     services = new Map(registry.services.map(service => [service.id, service]));
     try { await cleanupOrphans(paths.processes, paths.bin); } catch (error) { throw new Error('Không dọn được tiến trình cũ. Đóng các tiến trình MyStack còn chạy rồi mở lại: ' + error.message); }
     manager = new ServiceManager({ paths, services, variables: settings, onSpawn: trackProcesses });
-    registerIpc(); createTray(); createWindow();
-    timer = setInterval(() => { send('status', state()); if (!busy && !quitting) trackProcesses(); }, 2000);
+    registerIpc(); createTray();
+    if (!settings.startMinimized || !tray) createWindow();
+    timer = setInterval(() => {
+      if (windowInstance && !windowInstance.isDestroyed() && windowInstance.isVisible() && !windowInstance.isMinimized()) {
+        send('status', state());
+      }
+    }, 5000);
+    processTimer = setInterval(() => {
+      if (!busy && !quitting && manager.children.size > 0) trackProcesses();
+    }, 60000);
     app.on('activate', showWindow);
     await exclusive(async () => {
       const result = await refreshHealth();
@@ -547,8 +930,8 @@ else {
     if (quitReady) return;
     if (quitting) return;
     event.preventDefault();
-    if (busy) { send('notice', 'Đợi thao tác hiện tại hoàn tất trước khi thoát.'); showWindow(); return; }
-    quitting = true; clearInterval(timer);
+    if (busy) { showWindow(); send('notice', 'Đợi thao tác hiện tại hoàn tất trước khi thoát.'); return; }
+    quitting = true; clearInterval(timer); clearInterval(processTimer);
     Promise.resolve(manager?.stopAll()).then(async () => { await tracking; await cleanupOrphans(paths.processes, paths.bin); quitReady = true; tray?.destroy(); app.quit(); }).catch(error => { quitting = false; dialog.showErrorBox('Không thể dừng dịch vụ', error.message); showWindow(); });
   });
   app.on('window-all-closed', () => { if (!tray || !settings.closeToTray) app.quit(); });

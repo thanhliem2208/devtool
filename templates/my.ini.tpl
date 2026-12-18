@@ -8,6 +8,13 @@ log-error={{logs}}/mariadb-error.log
 character-set-server=utf8mb4
 collation-server=utf8mb4_unicode_ci
 max_allowed_packet=64M
+performance_schema=OFF
+innodb_buffer_pool_size=32M
+innodb_log_buffer_size=4M
+max_connections=30
+table_open_cache=128
+tmp_table_size=16M
+max_heap_table_size=16M
 
 [client]
 host=127.0.0.1
