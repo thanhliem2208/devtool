@@ -8,3 +8,4 @@ www/
 coverage/
 *.log
 release/
+.agents/
