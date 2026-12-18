@@ -28,7 +28,7 @@ function renderVhost(site, settings, runtimeRoot, extraDirs = '') {
   if (!Number.isInteger(settings.apachePort) || settings.apachePort < 1 || settings.apachePort > 65535) throw new Error('Cổng Apache không hợp lệ.');
   const phpPath = value.phpDir || (value.php ? `${configPath(runtimeRoot)}/php/${value.php}` : '');
   const dirPhp = fcgidDirDirectives(phpPath);
-  const vhostPhp = phpPath ? `\n    FcgidInitialEnv PHPRC "${phpPath}"` : '';
+  const vhostPhp = phpPath ? `\n    FcgidInitialEnv PHPRC "${phpPath}"\n    FcgidInitialEnv PHP_FCGI_MAX_REQUESTS 1000` : '';
   return `<VirtualHost 127.0.0.1:${settings.apachePort}>\n    ServerName ${value.host}\n    DocumentRoot "${configPath(value.docroot)}"\n    <Directory "${configPath(value.docroot)}">\n        Options Indexes FollowSymLinks ExecCGI\n        AllowOverride All\n        Require all granted${dirPhp}\n    </Directory>${extraDirs}${vhostPhp}\n</VirtualHost>`;
 }
 
@@ -42,13 +42,18 @@ function renderLocalhostOverrides(localhostSite, allSites, runtimeRoot) {
   const rootDir = configPath(path.resolve(localhostSite.docroot)).toLowerCase();
   return allSites
     .filter(item => item.name !== 'localhost' && item.php)
-    .filter(item => {
-      const target = configPath(path.resolve(item.directory || item.docroot)).toLowerCase();
-      return target.startsWith(rootDir + '/');
-    })
     .map(item => {
+      const rawDir = item.directory || item.docroot;
+      return {
+        item,
+        dir: configPath(rawDir),
+        resolved: configPath(path.resolve(rawDir)).toLowerCase()
+      };
+    })
+    .filter(entry => entry.resolved.startsWith(rootDir + '/'))
+    .sort((a, b) => a.resolved.length - b.resolved.length)
+    .map(({ item, dir }) => {
       const phpPath = item.phpDir || `${configPath(runtimeRoot)}/php/${item.php}`;
-      const dir = configPath(item.directory || item.docroot);
       return `\n    <Directory "${dir}">${fcgidDirDirectives(phpPath)}\n    </Directory>`;
     })
     .join('');

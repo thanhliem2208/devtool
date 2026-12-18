@@ -14,6 +14,18 @@ function validateSqlFile(file) {
   return resolved;
 }
 
+function validateReadOnlySql(sql) {
+  if (typeof sql !== 'string') throw new Error('Truy vấn SQL không hợp lệ.');
+  const cleaned = sql.trim().replace(/;+\s*$/, '').trim();
+  if (!cleaned || cleaned.length > 1000) throw new Error('Truy vấn SQL trống hoặc vượt quá 1000 ký tự.');
+  if (cleaned.includes(';') || /--|\/\*/.test(cleaned)) throw new Error('Chỉ cho phép một câu lệnh SELECT/SHOW/DESCRIBE/EXPLAIN an toàn.');
+  if (!/^(?:SELECT|SHOW|DESCRIBE|DESC|EXPLAIN)\b/i.test(cleaned)) throw new Error('Chỉ hỗ trợ truy vấn đọc dữ liệu (SELECT, SHOW, DESCRIBE, EXPLAIN).');
+  if (/\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|GRANT|REVOKE|SET|CALL|EXEC|HANDLER|LOAD_FILE|INTO\s+OUTFILE|INTO\s+DUMPFILE)\b/i.test(cleaned)) {
+    throw new Error('Truy vấn chứa từ khóa ghi/thay đổi dữ liệu không được phép.');
+  }
+  return cleaned;
+}
+
 function executable(bin) {
   const candidates = Array.isArray(bin) ? bin : [bin];
   return candidates.find(file => fs.existsSync(file)) ?? candidates[0];
@@ -91,6 +103,20 @@ function createDatabaseApi(options) {
   const common = ['--no-defaults', '--protocol=TCP', '--default-character-set=utf8mb4', '--host=127.0.0.1', `--port=${port}`, `--user=${options.user ?? 'root'}`];
   return {
     list: async () => (await run(mariadb, [...common, '--batch', '--skip-column-names', '-e', 'SHOW DATABASES'])).split(/\r?\n/).filter(Boolean),
+    tables: async name => (await run(mariadb, [...common, '--batch', '--skip-column-names', '-e', `SHOW TABLES FROM \`${validateName(name)}\``])).split(/\r?\n/).filter(Boolean),
+    queryReadOnly: async (name, sql) => {
+      const validName = validateName(name);
+      const validSql = validateReadOnlySql(sql);
+      const raw = await run(mariadb, [...common, '--batch', validName, '-e', validSql]);
+      const lines = raw.split(/\r?\n/).filter(Boolean);
+      let truncated = lines.length > 31;
+      let text = lines.slice(0, 31).join('\n');
+      if (text.length > 4000) {
+        text = text.slice(0, 4000);
+        truncated = true;
+      }
+      return truncated ? `${text}\n… (đã cắt bớt kết quả)` : text;
+    },
     create: name => run(mariadb, [...common, '-e', `CREATE DATABASE \`${validateName(name)}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`]),
     drop: (name, confirmation = '') => { const valid = validateName(name); if (confirmation !== valid) throw new Error('Nhập đúng tên database để xác nhận xoá.'); return run(mariadb, [...common, '-e', `DROP DATABASE \`${valid}\``]); },
     backup: async (name, destination, onProgress) => {
@@ -123,4 +149,4 @@ function createDatabaseApi(options) {
   };
 }
 
-module.exports = { validateName, validateSqlFile, backupFilename, connectionOptions, createDatabaseApi };
+module.exports = { validateName, validateSqlFile, validateReadOnlySql, backupFilename, connectionOptions, createDatabaseApi };

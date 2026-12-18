@@ -48,7 +48,9 @@ contextBridge.exposeInMainWorld('api', {
   multilangExecute: value => invoke('multilang:execute', value),
   assistantConfigGet: () => invoke('assistant:config:get'),
   assistantConfigSet: value => invoke('assistant:config:set', value),
+  assistantConfigTest: value => invoke('assistant:config:test', value),
   assistantChat: value => invoke('assistant:chat', value),
+  assistantAbort: () => invoke('assistant:abort'),
   deployProfilesList: () => invoke('deploy:profiles:list'),
   deployProfilesSave: value => invoke('deploy:profiles:save', value),
   deployProfilesRemove: id => invoke('deploy:profiles:remove', id),
@@ -61,5 +63,6 @@ contextBridge.exposeInMainWorld('api', {
   onProgress: callback => subscribe('progress', callback),
   onDatabaseProgress: callback => subscribe('database-progress', callback),
   onDeployProgress: callback => subscribe('deploy-progress', callback),
+  onAssistantProgress: callback => subscribe('assistant-progress', callback),
   onNotice: callback => subscribe('notice', callback)
 });

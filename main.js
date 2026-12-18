@@ -27,13 +27,14 @@ const { prepareCertificates, existingCertificates, trustCA } = require('./core/s
 const { runHealth } = require('./core/health');
 const { cleanupOrphans, rememberProcesses } = require('./core/ports');
 
-let installerMod, scaffoldMod, profileMod, terminalMod, multilangMod, assistantMod, deployMod;
+let installerMod, scaffoldMod, profileMod, terminalMod, multilangMod, assistantMod, assistantToolsMod, deployMod;
 const getInstaller = () => (installerMod ??= require('./core/installer'));
 const getScaffold = () => (scaffoldMod ??= require('./core/scaffold'));
 const getProfile = () => (profileMod ??= require('./core/profile'));
 const getTerminal = () => (terminalMod ??= require('./core/terminal'));
 const getMultilang = () => (multilangMod ??= require('./core/multilang'));
 const getAssistant = () => (assistantMod ??= require('./core/assistant'));
+const getAssistantTools = () => (assistantToolsMod ??= require('./core/assistant-tools'));
 const getDeploy = () => (deployMod ??= require('./core/deploy'));
 
 const root = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirname(process.execPath) : __dirname);
@@ -50,6 +51,7 @@ let startupNotice = '';
 let tracking = null;
 let mysqlVersionsCache = null;
 let mysqlVersionsCacheAt = 0;
+let activeAssistantAbort = null;
 
 function state() {
   let siteData = [], hosts = [], siteError = '', hostsError = '', apacheNeedsRestart = false;
@@ -170,22 +172,43 @@ async function ensureApacheDeps() {
   const activePhp = services.get(settings.phpRuntime);
   const phpExe = activePhp?.installDir ? path.join(root, activePhp.installDir, 'php-cgi.exe') : path.join(phpBase, settings.phpRuntime, 'php-cgi.exe');
   if (!fs.existsSync(phpExe)) throw new Error('Chưa cài ' + settings.phpRuntime + '. Hãy chọn ' + settings.phpRuntime + ' ở mục Cài thêm thành phần bên dưới rồi bấm Tải và cài.');
+  const configuredSites = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+  for (const site of configuredSites.filter(item => item.enabled !== false)) {
+    const rt = services.get(site.php);
+    const exePath = rt?.installDir ? path.join(root, rt.installDir, 'php-cgi.exe') : path.join(phpBase, site.php, 'php-cgi.exe');
+    if (rt?.kind !== 'php' || !fs.existsSync(exePath)) {
+      throw new Error(`Site "${site.name}" đang chọn PHP "${site.php}" chưa được cài đặt hoặc thiếu php-cgi.exe.`);
+    }
+  }
   const sessionsDir = path.join(paths.runtime, 'php-sessions');
   const tmpDir = path.join(paths.runtime, 'php-tmp');
   fs.mkdirSync(sessionsDir, { recursive: true });
   fs.mkdirSync(tmpDir, { recursive: true });
   const requiredExts = ['curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'mysqli', 'openssl', 'pdo_mysql', 'zip'];
+  const phpIniTplPath = path.join(paths.templates, 'php.ini.tpl');
   for (const runtime of registry.services.filter(item => item.kind === 'php')) {
     const phpDir = runtime.installDir ? path.join(root, runtime.installDir) : path.join(phpBase, runtime.id);
+    if (!fs.existsSync(path.join(phpDir, 'php-cgi.exe'))) continue;
     const phpIni = path.join(phpDir, 'php.ini');
-    if (!fs.existsSync(phpIni)) continue;
+    if (!fs.existsSync(phpIni)) {
+      const devIni = path.join(phpDir, 'php.ini-development');
+      const prodIni = path.join(phpDir, 'php.ini-production');
+      if (fs.existsSync(devIni)) fs.copyFileSync(devIni, phpIni);
+      else if (fs.existsSync(prodIni)) fs.copyFileSync(prodIni, phpIni);
+      else if (fs.existsSync(phpIniTplPath)) {
+        fs.writeFileSync(phpIni, render(fs.readFileSync(phpIniTplPath, 'utf8'), { ...settings, root, bin: paths.bin, data: paths.data, runtime: paths.runtime, logs: paths.logs, www: paths.www, phpRuntime: runtime.id }));
+      } else continue;
+    }
     let iniText = fs.readFileSync(phpIni, 'utf8');
     const additions = [];
+    if (!/^\s*cgi\.fix_pathinfo\s*=/m.test(iniText)) additions.push('cgi.fix_pathinfo=1');
     if (!/^\s*session\.save_path\s*=/m.test(iniText)) additions.push(`session.save_path="${sessionsDir.replaceAll('\\', '/')}"`);
     if (!/^\s*upload_tmp_dir\s*=/m.test(iniText)) additions.push(`upload_tmp_dir="${tmpDir.replaceAll('\\', '/')}"`);
     if (!/^\s*extension_dir\s*=/m.test(iniText)) additions.push('extension_dir="ext"');
     for (const ext of requiredExts) {
-      if (!new RegExp(`^\\s*extension\\s*=\\s*${ext}\\b`, 'm').test(iniText)) additions.push(`extension=${ext}`);
+      if (!new RegExp(`^\\s*extension\\s*=\\s*${ext}\\b`, 'm').test(iniText) && fs.existsSync(path.join(phpDir, 'ext', 'php_' + ext + '.dll'))) {
+        additions.push(`extension=${ext}`);
+      }
     }
     if (additions.length) fs.appendFileSync(phpIni, '\n' + additions.join('\n') + '\n');
   }
@@ -305,6 +328,64 @@ async function install(value) {
   invalidateMysqlVersionsCache();
   return { warning };
 }
+function resolveLogFiles(rawId) {
+  const id = String(rawId || 'apache').trim().toLowerCase();
+  if (id === 'php') return [path.join(paths.logs, 'php-error.log')];
+  const validId = validateServiceId(id, services);
+  if (validId === 'apache') return [path.join(paths.logs, 'apache-error.log'), path.join(paths.logs, 'apache.log')];
+  if (validId === 'mysql') return [path.join(paths.logs, 'mysql-error.log'), path.join(paths.logs, 'mysql.log')];
+  if (validId === 'mariadb') return [path.join(paths.logs, 'mariadb-error.log'), path.join(paths.logs, 'mariadb.log')];
+  return [path.join(paths.logs, validId + '.log')];
+}
+function getConfigPathMap() {
+  const activePhp = services.get(settings.phpRuntime);
+  const phpIni = activePhp?.installDir ? path.join(root, activePhp.installDir, 'php.ini') : path.join(paths.bin, 'php', settings.phpRuntime, 'php.ini');
+  const dbIni = path.join(paths.runtime, settings.databaseServer === 'mysql' ? 'mysql' : 'mariadb', 'my.ini');
+  return {
+    'php.ini': phpIni,
+    'httpd.conf': path.join(paths.runtime, 'apache', 'httpd.conf'),
+    'vhosts.conf': path.join(paths.runtime, 'apache', 'vhosts.conf'),
+    'my.ini': dbIni,
+    'hosts': hostsPath
+  };
+}
+async function applySiteConfig(value) {
+  const prevSites = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+  const prevSite = prevSites.find(item => item.name === value?.name);
+  const php = value?.php !== undefined ? (value.php || settings.phpRuntime) : (prevSite?.php || settings.phpRuntime);
+  const runtime = services.get(php);
+  if (runtime?.kind !== 'php' || !fs.existsSync(resolveCommand(runtime, settings, root).exe)) throw new Error('Cài PHP được chọn trong Dịch vụ trước khi lưu site.');
+  const previous = fs.existsSync(paths.sites) ? fs.readFileSync(paths.sites) : null;
+  const result = sites.set(paths.sites, paths.www, settings, services, value);
+  let written;
+  try {
+    await prepareCertificates(paths, sites.applyHttps(result, settings));
+    written = vhosts.writeVhosts(paths, settings, services);
+  } catch (error) {
+    if (previous === null) fs.rmSync(paths.sites, { force: true }); else fs.writeFileSync(paths.sites, previous);
+    throw error;
+  }
+  const updatedSite = result.find(item => item.name === value?.name);
+  const wasEnabled = prevSite ? prevSite.enabled !== false : false;
+  const nowEnabled = updatedSite ? updatedSite.enabled !== false : false;
+  if (manager.state('apache') === 'running' && manager.apacheConfig !== written.content) {
+    await manager.stop('apache');
+    await startService('apache');
+  } else if (manager.state('apache') !== 'running' && !wasEnabled && nowEnabled && isInstalled(services.get('apache'))) {
+    await startService('apache');
+  }
+  return result;
+}
+async function syncHostsAll() {
+  await prepareCertificates(paths, sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings));
+  const siteData = regenerateVhosts();
+  const current = fs.readFileSync(hostsPath, 'utf8');
+  vhosts.updateHosts(current, siteData);
+  await syncHosts(hostsPath, vhosts.hostsBlock(siteData));
+  const status = vhosts.hostsStatus(fs.readFileSync(hostsPath, 'utf8'), siteData);
+  if (status.some(item => item.status !== 'ready')) throw new Error('Đã cập nhật block MyStack nhưng có domain trùng ngoài block. Hãy sửa các dòng hosts xung đột.');
+  return status;
+}
 function registerIpc() {
   ipcMain.handle('state', respond(() => state()));
   ipcMain.handle('health', respond(() => exclusive(refreshHealth)));
@@ -372,7 +453,7 @@ function registerIpc() {
     if (value?.existingPath) {
       name = typeof value.name === 'string' ? value.name.trim().toLowerCase() : '';
       if (!sites.validName(name)) throw new Error('Tên site chỉ gồm chữ thường, số và dấu gạch ngang.');
-      sites.set(paths.sites, paths.www, settings, services, { name, path: String(value.existingPath) });
+      sites.set(paths.sites, paths.www, settings, services, { name, path: String(value.existingPath), enabled: false });
     } else if (value?.zipPath) {
       name = typeof value.name === 'string' ? value.name.trim().toLowerCase() : '';
       if (!sites.validName(name)) throw new Error('Tên site chỉ gồm chữ thường, số và dấu gạch ngang.');
@@ -381,18 +462,22 @@ function registerIpc() {
       const destination = path.join(parentDir, name);
       if (fs.existsSync(destination)) throw new Error('Thư mục site đã tồn tại.');
       await getInstaller().installZip(value.zipPath, destination);
-      if (path.resolve(parentDir) !== path.resolve(paths.www)) {
-        sites.set(paths.sites, paths.www, settings, services, { name, path: destination });
-      }
+      sites.set(paths.sites, paths.www, settings, services, {
+        name,
+        ...(path.resolve(parentDir) !== path.resolve(paths.www) ? { path: destination } : {}),
+        enabled: false
+      });
     } else {
       const source = value?.sourceSite
         ? sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(item => item.name === String(value.sourceSite).trim().toLowerCase())
         : null;
       const created = sites.create(paths.www, { ...value, sourceDir: source?.directory });
       name = created.name;
-      if (path.resolve(path.dirname(created.directory)) !== path.resolve(paths.www)) {
-        sites.set(paths.sites, paths.www, settings, services, { name, path: created.directory });
-      }
+      sites.set(paths.sites, paths.www, settings, services, {
+        name,
+        ...(path.resolve(path.dirname(created.directory)) !== path.resolve(paths.www) ? { path: created.directory } : {}),
+        enabled: false
+      });
     }
     const list = sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings);
     await prepareCertificates(paths, list);
@@ -402,7 +487,11 @@ function registerIpc() {
   ipcMain.handle('sites:remove', respond(name => exclusive(async () => {
     const result = sites.remove(paths.sites, paths.www, settings, name);
     await prepareCertificates(paths, sites.applyHttps(result, settings));
-    regenerateVhosts();
+    const written = vhosts.writeVhosts(paths, settings, services);
+    if (manager.state('apache') === 'running' && manager.apacheConfig !== written.content) {
+      await manager.stop('apache');
+      await startService('apache');
+    }
     return result;
   })));
   ipcMain.handle('dialog:pickSql', respond(async () => {
@@ -437,39 +526,19 @@ function registerIpc() {
       dbMode: value?.dbMode || 'none',
       sqlFile: value?.sqlFile || ''
     });
-    if (result.parent) {
-      sites.set(paths.sites, paths.www, settings, services, { name: result.siteName, path: result.destDir });
-    }
+    sites.set(paths.sites, paths.www, settings, services, {
+      name: result.siteName,
+      ...(result.parent ? { path: result.destDir } : {}),
+      enabled: false
+    });
     const list = sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings);
     await prepareCertificates(paths, list);
     regenerateVhosts();
     return { result, sites: list };
   })));
-  ipcMain.handle('sites:set', respond(value => exclusive(async () => {
-    const php = value?.php || settings.phpRuntime;
-    const runtime = services.get(php);
-    if (runtime?.kind !== 'php' || !fs.existsSync(resolveCommand(runtime, settings, root).exe)) throw new Error('Cài PHP được chọn trong Dịch vụ trước khi lưu site.');
-    const previous = fs.existsSync(paths.sites) ? fs.readFileSync(paths.sites) : null;
-    const result = sites.set(paths.sites, paths.www, settings, services, value);
-    try {
-      await prepareCertificates(paths, sites.applyHttps(result, settings));
-      regenerateVhosts(); return result;
-    } catch (error) {
-      if (previous === null) fs.rmSync(paths.sites, { force: true }); else fs.writeFileSync(paths.sites, previous);
-      throw error;
-    }
-  })));
+  ipcMain.handle('sites:set', respond(value => exclusive(() => applySiteConfig(value))));
   ipcMain.handle('ssl:trust', respond(() => exclusive(() => trustCA(paths))));
-  ipcMain.handle('hosts:sync', respond(() => exclusive(async () => {
-    await prepareCertificates(paths, sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings));
-    const siteData = regenerateVhosts();
-    const current = fs.readFileSync(hostsPath, 'utf8');
-    vhosts.updateHosts(current, siteData);
-    await syncHosts(hostsPath, vhosts.hostsBlock(siteData));
-    const status = vhosts.hostsStatus(fs.readFileSync(hostsPath, 'utf8'), siteData);
-    if (status.some(item => item.status !== 'ready')) throw new Error('Đã cập nhật block MyStack nhưng có domain trùng ngoài block. Hãy sửa các dòng hosts xung đột.');
-    return status;
-  })));
+  ipcMain.handle('hosts:sync', respond(() => exclusive(() => syncHostsAll())));
   ipcMain.handle('open:url', respond(url => shell.openExternal(validateUrl(url))));
   ipcMain.handle('open:path', respond(key => {
     if (!['root', 'logs', 'www', 'downloads', 'backups', 'sqlSamples'].includes(key)) throw new Error('Unknown folder');
@@ -477,17 +546,7 @@ function registerIpc() {
     return shell.openPath(paths[key]);
   }));
   ipcMain.handle('open:config', respond(key => {
-    const activePhp = services.get(settings.phpRuntime);
-    const phpIni = activePhp?.installDir ? path.join(root, activePhp.installDir, 'php.ini') : path.join(paths.bin, 'php', settings.phpRuntime, 'php.ini');
-    const dbIni = path.join(paths.runtime, settings.databaseServer === 'mysql' ? 'mysql' : 'mariadb', 'my.ini');
-    const map = {
-      'php.ini': phpIni,
-      'httpd.conf': path.join(paths.runtime, 'apache', 'httpd.conf'),
-      'vhosts.conf': path.join(paths.runtime, 'apache', 'vhosts.conf'),
-      'my.ini': dbIni,
-      'hosts': hostsPath
-    };
-    const file = map[key];
+    const file = getConfigPathMap()[key];
     if (!file) throw new Error('Tệp cấu hình không hợp lệ.');
     if (!fs.existsSync(file)) throw new Error('Chưa tìm thấy tệp ' + key + '. Hãy cài đặt hoặc chạy dịch vụ trước.');
     return shell.openPath(file);
@@ -571,236 +630,84 @@ function registerIpc() {
     });
     return ai.maskAiConfig(next);
   }));
+  ipcMain.handle('assistant:config:test', respond(async value => {
+    const ai = getAssistant();
+    const prev = ai.loadAiConfig(path.join(paths.data, 'ai-config.json'));
+    const req = isRecord(value) ? value : {};
+    return ai.testLlmConfig({
+      provider: req.provider ?? prev.provider,
+      apiKey: typeof req.apiKey === 'string' && req.apiKey.trim() ? req.apiKey.trim() : (req.clearKey ? '' : prev.apiKey),
+      model: req.model ?? prev.model,
+      baseUrl: req.baseUrl ?? prev.baseUrl
+    });
+  }));
+  ipcMain.handle('assistant:abort', respond(() => {
+    if (activeAssistantAbort) {
+      activeAssistantAbort.abort();
+      activeAssistantAbort = null;
+      return true;
+    }
+    return false;
+  }));
   ipcMain.handle('assistant:chat', respond(async value => {
     const ai = getAssistant();
+    const tools = getAssistantTools();
     const req = isRecord(value) ? value : {};
     const cfg = ai.loadAiConfig(path.join(paths.data, 'ai-config.json'));
-    const executeTool = async (tool, args = {}, confirmed = false) => {
-      if (tool === 'drop_database' && !confirmed) {
-        return {
-          type: 'confirm',
-          tool,
-          args,
-          message: `Bạn có chắc chắn muốn XÓA VĨNH VIỄN database "${args.name}" không?`
-        };
-      }
-      if (tool === 'multilang_execute' && !confirmed) {
-        return {
-          type: 'confirm',
-          tool,
-          args,
-          message: `Xác nhận chạy ALTER TABLE & sao chép dữ liệu từ "${args.sourceLang || 'vi'}" sang "${args.targetLang}" trên CSDL "${args.database}"?`
-        };
-      }
-      if (tool === 'get_status') {
-        const st = state();
-        const health = await runHealth(paths, settings, services, manager, st.sites);
-        const running = st.services.filter(s => s.state === 'running').map(s => s.id);
-        const issues = health.checks.filter(c => !c.ok).map(c => `- ${c.label}: ${c.detail}`);
-        return {
-          type: 'result',
-          tool,
-          message: [
-            `Dịch vụ đang chạy: ${running.length ? running.join(', ') : 'Không có'}`,
-            `Sites: ${st.sites.length} · PHP mặc định: ${settings.phpRuntime} · DB: ${settings.databaseServer} (:${settings.mysqlPort})`,
-            `Sức khỏe: ${health.ok ? 'Tốt' : 'Có cảnh báo'}`,
-            ...(issues.length ? issues : [])
-          ].join('\n')
-        };
-      }
-      if (tool === 'start_all') {
-        await exclusive(() => startAll());
-        return { type: 'result', tool, message: 'Đã khởi động tất cả dịch vụ đã cài đặt.' };
-      }
-      if (tool === 'stop_all') {
-        await exclusive(() => manager.stopAll());
-        return { type: 'result', tool, message: 'Đã dừng tất cả dịch vụ đang chạy.' };
-      }
-      if (tool === 'start_service') {
-        const id = validateServiceId(args.id, services);
-        await exclusive(() => startService(id));
-        return { type: 'result', tool, message: `Đã khởi động dịch vụ ${id}.` };
-      }
-      if (tool === 'stop_service') {
-        const id = validateServiceId(args.id, services);
-        await exclusive(() => manager.stop(id));
-        return { type: 'result', tool, message: `Đã dừng dịch vụ ${id}.` };
-      }
-      if (tool === 'restart_service') {
-        const id = validateServiceId(args.id, services);
-        await exclusive(() => restartService(id));
-        return { type: 'result', tool, message: `Đã khởi động lại dịch vụ ${id}.` };
-      }
-      if (tool === 'get_logs') {
-        const id = validateServiceId(args.id || 'apache', services);
-        const count = Number.isInteger(args.count) ? Math.min(500, Math.max(5, args.count)) : 30;
-        const lines = manager.logs(id, count);
-        return {
-          type: 'result',
-          tool,
-          message: lines.length ? `${lines.length} dòng log gần nhất của ${id}:\n${lines.join('\n')}` : `Chưa có log cho ${id}.`
-        };
-      }
-      if (tool === 'list_sites') {
-        const list = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
-        if (!list.length) return { type: 'result', tool, message: 'Chưa có site nào trong thư mục www.' };
-        const lines = list.map(s => `• ${s.domain} (${s.type || 'php'}, ${s.phpRuntime}) -> ${s.directory}`);
-        return { type: 'result', tool, message: `Danh sách ${list.length} site:\n${lines.join('\n')}` };
-      }
-      if (tool === 'create_site') {
-        const result = await exclusive(async () => {
-          const created = sites.createPlainSite(paths.www, paths.sites, args.name, settings.tld, settings.phpRuntime, args.mode === 'public' ? 'public' : 'plain');
-          await applyApacheRuntime();
-          return created;
-        });
-        return { type: 'result', tool, message: `Đã tạo site "${result.name}" tại ${result.directory}.` };
-      }
-      if (tool === 'open_site') {
-        const site = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(item => item.name === args.name);
-        if (!site) throw new Error(`Không tìm thấy site "${args.name}".`);
-        await shell.openPath(site.directory);
-        return { type: 'result', tool, message: `Đã mở thư mục site ${site.name}.` };
-      }
-      if (tool === 'sync_hosts') {
-        await exclusive(async () => {
-          const list = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
-          await syncHosts(hostsPath, list);
-        });
-        return { type: 'result', tool, message: 'Đã đồng bộ file Windows hosts.' };
-      }
-      if (tool === 'trust_ca') {
-        await exclusive(() => trustCA(paths));
-        return { type: 'result', tool, message: 'Đã cài đặt và tin cậy chứng chỉ SSL gốc (CA).' };
-      }
-      if (tool === 'list_databases') {
-        const list = await databaseApi().list();
-        return {
-          type: 'result',
-          tool,
-          message: list.length ? `Danh sách ${list.length} database:\n${list.map(d => `• ${d}`).join('\n')}` : 'Chưa có database nào.'
-        };
-      }
-      if (tool === 'create_database') {
-        await exclusive(() => databaseApi().create(args.name));
-        return { type: 'result', tool, message: `Đã tạo database "${args.name}".` };
-      }
-      if (tool === 'backup_database') {
-        const file = path.join(paths.backups, backupFilename(args.name));
-        const res = await exclusive(() => databaseApi().backup(args.name, file));
-        return { type: 'result', tool, message: `Đã sao lưu database "${args.name}" tới ${path.relative(root, res)}.` };
-      }
-      if (tool === 'drop_database') {
-        await exclusive(() => databaseApi().drop(args.name, args.name));
-        return { type: 'result', tool, message: `Đã xóa database "${args.name}".` };
-      }
-      if (tool === 'multilang_scan') {
-        const ml = getMultilang();
-        let clientExe = '';
-        try { clientExe = ml.resolveClientExecutable(paths, settings); } catch {}
-        const conn = { port: settings.mysqlPort || 3306 };
-        let db = args.database || '';
-        if (!db && clientExe) {
-          try { db = (await ml.listDatabases(clientExe, conn)).suggested; } catch {}
-        }
-        const scan = await ml.scanLanguageFields({
-          clientExe,
-          conn,
-          database: db,
-          sourceLang: args.sourceLang || 'vi',
-          fallbackSqlPath: path.join(paths.sqlSamples, 'database_null.sql')
-        });
-        const summary = scan.tables.map(t => `• ${t.table} [${t.mode}] (${t.columns.length} cột)`).join('\n');
-        return {
-          type: 'result',
-          tool,
-          message: `Nguồn: ${scan.source === 'database' ? scan.database : scan.fallbackFile} · Tìm thấy ${scan.tables.length} bảng:\n${summary || 'Không có bảng phù hợp.'}`
-        };
-      }
-      if (tool === 'multilang_execute') {
-        const ml = getMultilang();
-        const clientExe = ml.resolveClientExecutable(paths, settings);
-        const conn = { port: settings.mysqlPort || 3306 };
-        const scan = await ml.scanLanguageFields({
-          clientExe,
-          conn,
-          database: args.database,
-          sourceLang: args.sourceLang || 'vi'
-        });
-        const selectedTables = Array.isArray(args.selectedTables) && args.selectedTables.length
-          ? args.selectedTables
-          : scan.tables.map(t => t.table);
-        const res = await exclusive(() => ml.executeMultiLanguage({
-          clientExe,
-          conn,
-          database: args.database,
-          sourceLang: args.sourceLang || 'vi',
-          targetLang: args.targetLang,
-          selectedTables
-        }));
-        return {
-          type: 'result',
-          tool,
-          message: `Hoàn tất đa ngôn ngữ trên "${res.database}" (${res.sourceLang} ➔ ${res.targetLang}): đã tạo ${res.columnsCreated} cột mới và sao chép ${res.rowsUpdated} bản ghi.`
-        };
-      }
-      if (tool === 'open_path') {
-        const target = paths[args.key];
-        if (!target) throw new Error('Thư mục không hợp lệ.');
-        await shell.openPath(target);
-        return { type: 'result', tool, message: `Đã mở thư mục ${args.key}.` };
-      }
-      if (tool === 'open_config') {
-        const phpIni = path.join(paths.bin, 'php', settings.phpRuntime, 'php.ini');
-        const dbIni = settings.databaseServer === 'mysql'
-          ? path.join(paths.runtime, 'mysql', 'my.ini')
-          : path.join(paths.runtime, 'mariadb', 'my.ini');
-        const map = {
-          'php.ini': phpIni,
-          'httpd.conf': path.join(paths.runtime, 'apache', 'httpd.conf'),
-          'vhosts.conf': path.join(paths.runtime, 'apache', 'vhosts.conf'),
-          'my.ini': dbIni,
-          'hosts': hostsPath
-        };
-        const file = map[args.key];
-        if (!file || !fs.existsSync(file)) throw new Error(`Chưa tìm thấy tệp ${args.key}.`);
-        await shell.openPath(file);
-        return { type: 'result', tool, message: `Đã mở tệp cấu hình ${args.key}.` };
-      }
-      if (tool === 'open_url') {
-        const url = args.target === 'mailpit'
-          ? 'http://127.0.0.1:8025'
-          : `http://127.0.0.1:${settings.apachePort}/phpmyadmin`;
-        await shell.openExternal(url);
-        return { type: 'result', tool, message: `Đã mở ${url}.` };
-      }
-      if (tool === 'navigate_ui') {
-        return {
-          type: 'result',
-          tool,
-          uiAction: args,
-          message: args.action === 'open_scaffold' ? 'Đã mở hộp thoại Tạo nhanh dự án.' : `Đã chuyển sang tab ${args.view}.`
-        };
-      }
-      throw new Error(`Tool không hỗ trợ: ${tool}`);
+    const deps = {
+      fs, path, root, paths, settings, services, registry, manager, hostsPath,
+      sites, vhosts, state, exclusive, startService, startAll, isInstalled,
+      applySiteConfig, syncHostsAll, getConfigPathMap, resolveLogFiles,
+      prepareCertificates, regenerateVhosts, trustCA, runHealth, resolveCommand,
+      validateServiceId, validateUrl, databaseApi, backupFilename,
+      getMultilang, getTerminal, getDeploy, shell, ai
     };
-
+    const executeTool = tools.createAssistantExecutor(deps);
     if (req.confirmTool) {
       return executeTool(req.confirmTool, req.confirmArgs || {}, true);
     }
 
     const prompt = String(req.prompt || '').trim();
     const st = state();
-    const contextSummary = `Dịch vụ: ${st.services.map(s => `${s.id}=${s.state}`).join(', ')}; Sites: ${st.sites.length}; DB: ${settings.databaseServer}:${settings.mysqlPort}; PHP: ${settings.phpRuntime}`;
-    let decision;
-    if (cfg.provider !== 'local' && cfg.apiKey) {
-      decision = await ai.callRemoteLlm(cfg, prompt, req.history || [], contextSummary);
-    } else {
-      decision = ai.parseLocalIntent(prompt);
+    const phpRuntimes = st.services.filter(s => s.kind === 'php');
+
+    if (ai.canUseRemoteLlm(cfg)) {
+      if (activeAssistantAbort) activeAssistantAbort.abort();
+      const controller = new AbortController();
+      activeAssistantAbort = controller;
+      try {
+        const contextSummary = tools.buildAssistantContext(deps);
+        return await ai.runRemoteAgent(cfg, prompt, req.history || [], contextSummary, executeTool, {
+          signal: controller.signal,
+          onProgress: info => send('assistant-progress', info)
+        });
+      } finally {
+        if (activeAssistantAbort === controller) activeAssistantAbort = null;
+      }
     }
 
+    const decision = ai.parseLocalPlan(prompt, { sites: st.sites, phpRuntimes });
     if (decision.type === 'reply') {
-      return { type: 'reply', message: decision.message };
+      return { type: 'reply', message: decision.message, suggestions: decision.suggestions || [] };
     }
+    if (decision.type === 'plan') {
+      const outputs = [];
+      const toolNames = [];
+      const mergedSuggestions = [];
+      for (const step of decision.steps) {
+        const res = await executeTool(step.tool, step.args, false);
+        toolNames.push(step.tool);
+        if (res.message) outputs.push(res.message);
+        if (Array.isArray(res.suggestions)) mergedSuggestions.push(...res.suggestions);
+      }
+      return {
+        type: 'result',
+        tool: toolNames.join(' → '),
+        message: outputs.join('\n\n'),
+        suggestions: [...new Set(mergedSuggestions)].slice(0, 3)
+      };
+    }
+
     const execRes = await executeTool(decision.tool, decision.args, false);
     if (decision.preface && execRes.message) {
       execRes.message = `${decision.preface}\n\n${execRes.message}`;
@@ -819,14 +726,15 @@ function registerIpc() {
   ipcMain.handle('deploy:run', respond(value => exclusive(async () => {
     const req = isRecord(value) ? value : {};
     if (!req.projectDir) throw new Error('Vui lòng chọn dự án cần đẩy lên host.');
+    const opts = isRecord(req.options) ? req.options : {};
     let clientExe = '';
     try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
     const res = await getDeploy().deployProject({
       projectDir: path.resolve(req.projectDir),
       ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
       dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
-      options: isRecord(req.options) ? req.options : {},
-      databaseApi: databaseApi(),
+      options: opts,
+      databaseApi: opts.exportDb && opts.localDbName ? databaseApi() : null,
       backupsDir: paths.backups,
       clientExe,
       onProgress: progress => send('deploy-progress', progress)

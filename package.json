@@ -1,12 +1,13 @@
 {
   "name": "mystack",
-  "version": "0.3.5",
+  "version": "0.4.1",
   "private": true,
   "description": "Portable local development environment manager",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win",
+    "dist:fast": "electron-builder --win --config.compression=store"
   },
   "devDependencies": {
     "electron": "^35.0.0",
@@ -19,6 +20,7 @@
     "appId": "com.mystack.local",
     "productName": "MyStack",
     "asar": true,
+    "compression": "normal",
     "directories": {
       "output": "release"
     },

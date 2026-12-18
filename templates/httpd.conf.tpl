@@ -33,15 +33,15 @@ Alias /phpmyadmin/ "{{root}}/bin/phpmyadmin/"
     Require local
 </Directory>
 AddHandler fcgid-script .php
-FcgidWrapper "\"{{root}}/bin/php/{{phpRuntime}}/php-cgi.exe\"" .php
-FcgidInitialEnv PHPRC "{{root}}/bin/php/{{phpRuntime}}"
+FcgidWrapper "\"{{phpRuntimeDir}}/php-cgi.exe\" -c \"{{phpRuntimeDir}}/php.ini\"" .php
+FcgidInitialEnv PHPRC "{{phpRuntimeDir}}"
 FcgidInitialEnv PHP_FCGI_MAX_REQUESTS 1000
 FcgidMaxRequestsPerProcess 1000
 FcgidMaxRequestLen 1073741824
 FcgidIOTimeout 300
 FcgidBusyTimeout 300
 FcgidConnectTimeout 300
-FcgidMaxProcesses 6
+FcgidMaxProcesses 12
 FcgidMaxProcessesPerClass 3
 FcgidIdleTimeout 120
 FcgidProcessLifeTime 600

@@ -22,6 +22,18 @@ function checkPort(port, host = '127.0.0.1') {
   });
 }
 
+function waitForPortFree(port, timeout = 2500, host = '127.0.0.1') {
+  const started = Date.now();
+  return new Promise(resolve => {
+    const check = () => checkPort(port, host).then(open => {
+      if (open) return resolve(true);
+      if (Date.now() - started >= timeout) return resolve(false);
+      setTimeout(check, 100);
+    }).catch(() => resolve(false));
+    check();
+  });
+}
+
 function waitForPort(port, timeout = 10000, host = '127.0.0.1') {
   const started = Date.now();
   return new Promise((resolve, reject) => {
@@ -87,4 +99,4 @@ async function rememberProcesses(file, bin, children, inspect = listProcesses) {
   return owned;
 }
 
-module.exports = { parseNetstat, listListeningPorts, checkPort, waitForPort, listProcesses, ownedProcesses, cleanupOrphans, rememberProcesses };
+module.exports = { parseNetstat, listListeningPorts, checkPort, waitForPort, waitForPortFree, listProcesses, ownedProcesses, cleanupOrphans, rememberProcesses };

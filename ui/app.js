@@ -150,6 +150,13 @@ async function request(action, success) {
   } catch (error) { showNotice(error.message, true); return undefined; }
 }
 
+async function invokeData(action) {
+  const result = await action();
+  if (!result || typeof result !== 'object') throw new Error('Phản hồi không hợp lệ từ tiến trình chính.');
+  if (!result.ok) throw new Error(result.error || 'Thao tác thất bại.');
+  return result.data;
+}
+
 async function mutate(action, message) {
   if (pending) return;
   pending = true;
@@ -756,6 +763,7 @@ function renderCommandPalette() {
   const items = [
     ...[['services', 'Chuyển đến Dịch vụ', 'Tab'], ['sites', 'Quản lý Sites & Virtual Host', 'Tab'], ['databases', 'Mở Cơ sở dữ liệu', 'Tab'], ['tools', 'Mở Công cụ', 'Tab'], ['logs', 'Xem Nhật ký', 'Tab'], ['settings', 'Mở Cài đặt', 'Tab']].map(([view, title, hint]) => ({ title, hint, action: () => showView(view) })),
     { title: '+ Tạo site mới', hint: 'Site', action: () => { showView('sites'); document.querySelector('#site-create-dialog')?.showModal(); } },
+    { title: 'Chẩn đoán lỗi bằng Trợ lý AI', hint: 'AI', action: () => { showView('assistant'); sendAiPrompt('Chẩn đoán lỗi'); } },
     { title: 'Chạy tất cả dịch vụ', hint: 'Hành động', action: () => mutate(() => window.api.startAll(), 'Đã chạy các dịch vụ.') },
     { title: 'Dừng tất cả dịch vụ', hint: 'Hành động', action: () => mutate(() => window.api.stopAll(), 'Đã dừng các dịch vụ.') },
     { title: 'Đồng bộ hosts Windows', hint: 'Hành động', action: () => mutate(() => window.api.syncHosts(), 'Đã đồng bộ hosts.') },
@@ -887,8 +895,6 @@ if (siteCreateDialog) {
       event.currentTarget.reset();
       if (autoSync) {
         await mutate(() => window.api.syncHosts(), 'Đã đồng bộ hosts.');
-        const apache = currentState?.services.find(s => s.id === 'apache');
-        if (apache?.state === 'running') await mutate(() => window.api.restart('apache'), 'Đã tải lại Apache.');
       }
     }
   });
@@ -1266,8 +1272,6 @@ if (scaffoldDialog) {
     if (res) {
       if (autoSync) {
         await mutate(() => window.api.syncHosts(), 'Đã đồng bộ hosts.');
-        const apache = currentState?.services.find(s => s.id === 'apache');
-        if (apache?.state === 'running') await mutate(() => window.api.restart('apache'), 'Đã tải lại Apache.');
       }
       if (dbMode !== 'none' && dbName) {
         const dbInput = document.querySelector('#database-name');
@@ -1578,7 +1582,8 @@ function renderMlTables() {
 
 async function loadMlDatabases(autoSelectAndScan = true) {
   try {
-    const res = await window.api.multilangDatabases(mlConnConfig());
+    const res = await invokeData(() => window.api.multilangDatabases(mlConnConfig()));
+    setMlNotice('');
     mlState.databases = res?.databases || [];
     mlState.suggested = res?.suggested || '';
     const input = document.querySelector('#ml-db-input');
@@ -1586,7 +1591,7 @@ async function loadMlDatabases(autoSelectAndScan = true) {
       input.value = mlState.suggested;
     }
     renderMlDbMenu('');
-    if (autoSelectAndScan && input.value.trim()) {
+    if (autoSelectAndScan) {
       await scanMultilang();
     }
   } catch (error) {
@@ -1603,11 +1608,11 @@ async function scanMultilang() {
   const sourceLang = mlSourceLang();
   const badge = document.querySelector('#ml-scan-source-badge');
   try {
-    const res = await window.api.multilangScan({
+    const res = await invokeData(() => window.api.multilangScan({
       conn: mlConnConfig(),
       database: db,
       sourceLang
-    });
+    }));
     mlState.scanSource = res.source;
     mlState.tables = res.tables || [];
     mlState.selectedTables = new Set(mlState.tables.map(t => t.table));
@@ -1677,14 +1682,21 @@ function renderMlResult(result) {
 }
 
 async function initMultilangView() {
+  const portInput = document.querySelector('#ml-port');
   if (!mlState.initialized) {
     mlState.initialized = true;
-    const portInput = document.querySelector('#ml-port');
     if (currentState?.settings?.mysqlPort) {
       portInput.value = String(currentState.settings.mysqlPort);
     }
     renderMlTargetChips();
     renderMlPreview();
+    await loadMlDatabases(true);
+    return;
+  }
+  if (!mlState.databases.length) {
+    if (document.querySelector('#ml-conn-settings').hidden && currentState?.settings?.mysqlPort) {
+      portInput.value = String(currentState.settings.mysqlPort);
+    }
     await loadMlDatabases(true);
   }
 }
@@ -1796,7 +1808,7 @@ document.querySelector('#ml-confirm-form').addEventListener('submit', async even
     selectedTables: Array.from(mlState.selectedTables)
   };
   try {
-    const res = await window.api.multilangExecute(payload);
+    const res = await invokeData(() => window.api.multilangExecute(payload));
     if (res) {
       setMlNotice(`Hoàn tất: đã tạo ${res.columnsCreated} cột mới và sao chép ${res.rowsUpdated} bản ghi.`, false);
       renderMlResult(res);
@@ -1808,15 +1820,79 @@ document.querySelector('#ml-confirm-form').addEventListener('submit', async even
   }
 });
 
+const AI_STORAGE_KEY = 'mystack_ai_chat_v1';
+const AI_SLASH_LIST = [
+  { command: '/diagnose', description: 'Chẩn đoán lỗi hệ thống & đọc log', submit: true },
+  { command: '/status', description: 'Xem trạng thái dịch vụ & sức khỏe', submit: true },
+  { command: '/sites', description: 'Liệt kê danh sách sites & PHP', submit: true },
+  { command: '/php', description: 'Liệt kê các phiên bản PHP đã cài', submit: true },
+  { command: '/db', description: 'Liệt kê danh sách database', submit: true },
+  { command: '/logs php', description: 'Xem log lỗi PHP gần nhất', submit: true },
+  { command: '/logs apache', description: 'Xem log Apache gần nhất', submit: true },
+  { command: '/hosts', description: 'Đồng bộ file Windows hosts', submit: true },
+  { command: '/env ', description: 'Xem .env của site (gõ thêm tên site)', submit: false },
+  { command: '/backups', description: 'Liệt kê file .sql backup & mẫu', submit: true },
+  { command: '/help', description: 'Xem danh sách lệnh hỗ trợ', submit: true }
+];
 const aiState = {
   initialized: false,
   history: [],
-  busy: false
+  promptHistory: [],
+  promptCursor: -1,
+  busy: false,
+  thinkingLabel: null
 };
+
+function syncAiSettingsFields() {
+  const provider = document.querySelector('#ai-provider')?.value || 'local';
+  const modelField = document.querySelector('#ai-field-model');
+  const baseUrlField = document.querySelector('#ai-field-base-url');
+  const keyField = document.querySelector('#ai-field-api-key');
+  const clearBtn = document.querySelector('#ai-clear-key-btn');
+  const testBtn = document.querySelector('#ai-test-btn');
+  const datalist = document.querySelector('#ai-model-presets');
+  if (modelField) modelField.hidden = provider === 'local';
+  if (baseUrlField) baseUrlField.hidden = provider !== 'openai';
+  if (keyField) keyField.hidden = provider === 'local';
+  if (clearBtn) clearBtn.hidden = provider === 'local';
+  if (testBtn) testBtn.hidden = provider === 'local';
+  if (datalist) {
+    const presets = provider === 'gemini'
+      ? ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash']
+      : provider === 'openai'
+        ? ['gpt-4o-mini', 'gpt-4.1-mini', 'deepseek-chat', 'qwen2.5-coder:7b', 'llama3.2']
+        : [];
+    datalist.replaceChildren(...presets.map(name => {
+      const opt = document.createElement('option');
+      opt.className = 'field__option';
+      opt.value = name;
+      return opt;
+    }));
+  }
+}
+
+function saveAiHistory() {
+  try {
+    const trimmed = aiState.history.slice(-30);
+    localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {}
+}
+
+function loadAiHistory() {
+  try {
+    const raw = localStorage.getItem(AI_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(-30) : [];
+  } catch {
+    return [];
+  }
+}
 
 function updateAiModeBadge(cfg) {
   const badge = document.querySelector('#ai-mode-badge');
-  if (!cfg || cfg.provider === 'local' || !cfg.hasApiKey) {
+  const isLocalEndpoint = cfg?.provider === 'openai' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\b/i.test(cfg.baseUrl || '');
+  if (!cfg || cfg.provider === 'local' || (!cfg.hasApiKey && !isLocalEndpoint)) {
     badge.className = 'status status--installed';
     badge.textContent = 'Offline Engine';
   } else {
@@ -1825,7 +1901,118 @@ function updateAiModeBadge(cfg) {
   }
 }
 
-function appendAiMessage({ role, content, tool = '', confirmData = null }) {
+function setAiSettingsNotice(message = '', isError = false) {
+  const box = document.querySelector('#ai-settings-notice');
+  if (!box) return;
+  if (!message) {
+    box.hidden = true;
+    box.textContent = '';
+    box.className = 'notice ai-settings-notice';
+    return;
+  }
+  box.hidden = false;
+  box.textContent = message;
+  box.className = isError ? 'notice notice--error ai-settings-notice' : 'notice ai-settings-notice';
+}
+
+function appendInlineFormattedText(parent, line) {
+  const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRe.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      parent.append(document.createTextNode(line.slice(lastIndex, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      const code = document.createElement('code');
+      code.className = 'ai-bubble__inline-code';
+      code.textContent = token.slice(1, -1);
+      parent.append(code);
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      const strong = document.createElement('strong');
+      strong.className = 'ai-bubble__strong';
+      strong.textContent = token.slice(2, -2);
+      parent.append(strong);
+    }
+    lastIndex = tokenRe.lastIndex;
+  }
+  if (lastIndex < line.length) {
+    parent.append(document.createTextNode(line.slice(lastIndex)));
+  }
+}
+
+function renderAiContent(container, text) {
+  const source = String(text || '');
+  const codeBlockRe = /```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match;
+
+  const appendTextChunk = chunk => {
+    const lines = chunk.replace(/\r\n/g, '\n').split('\n');
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const p = document.createElement('p');
+      p.className = 'ai-bubble__line';
+      appendInlineFormattedText(p, line);
+      container.append(p);
+    }
+  };
+
+  while ((match = codeBlockRe.exec(source)) !== null) {
+    const before = source.slice(lastIndex, match.index).replace(/^\n+|\n+$/g, '');
+    if (before) appendTextChunk(before);
+    const codeContent = match[1].replace(/\n$/, '');
+    const wrap = document.createElement('div');
+    wrap.className = 'ai-bubble__code-wrap';
+    const pre = document.createElement('pre');
+    pre.className = 'ai-bubble__code';
+    pre.textContent = codeContent;
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'button button--quiet button--compact ai-bubble__copy';
+    copyBtn.textContent = 'Copy';
+    copyBtn.addEventListener('click', () => {
+      navigator.clipboard?.writeText(codeContent).then(() => showToast('Đã sao chép nội dung')).catch(() => {});
+    });
+    wrap.append(pre, copyBtn);
+    container.append(wrap);
+    lastIndex = codeBlockRe.lastIndex;
+  }
+
+  const tail = source.slice(lastIndex).replace(/^\n+/, '');
+  if (tail || !source) appendTextChunk(tail);
+}
+
+function showAiThinking() {
+  const listEl = document.querySelector('#ai-messages');
+  const bubble = document.createElement('article');
+  bubble.className = 'ai-bubble ai-bubble--assistant ai-bubble--thinking';
+  const meta = document.createElement('div');
+  meta.className = 'ai-bubble__meta';
+  const who = document.createElement('strong');
+  who.className = 'ai-bubble__sender';
+  who.textContent = 'Trợ lý AI';
+  meta.append(who);
+  const typing = document.createElement('div');
+  typing.className = 'ai-typing';
+  for (let i = 0; i < 3; i += 1) {
+    const dot = document.createElement('span');
+    dot.className = 'ai-typing__dot';
+    typing.append(dot);
+  }
+  const label = document.createElement('span');
+  label.className = 'ai-typing__label';
+  label.textContent = 'Đang xử lý…';
+  typing.append(label);
+  aiState.thinkingLabel = label;
+  bubble.append(meta, typing);
+  listEl.append(bubble);
+  listEl.scrollTop = listEl.scrollHeight;
+  return bubble;
+}
+
+function appendAiMessage({ role, content, tool = '', confirmData = null, suggestions = [] }) {
   const list = document.querySelector('#ai-messages');
   const bubble = document.createElement('article');
   bubble.className = `ai-bubble ai-bubble--${role === 'user' ? 'user' : 'assistant'}`;
@@ -1845,10 +2032,10 @@ function appendAiMessage({ role, content, tool = '', confirmData = null }) {
   }
   bubble.append(meta);
 
-  const text = document.createElement('p');
-  text.className = 'ai-bubble__text';
-  text.textContent = content;
-  bubble.append(text);
+  const body = document.createElement('div');
+  body.className = 'ai-bubble__body';
+  renderAiContent(body, content);
+  bubble.append(body);
 
   if (confirmData) {
     const actions = document.createElement('div');
@@ -1866,13 +2053,20 @@ function appendAiMessage({ role, content, tool = '', confirmData = null }) {
       okBtn.disabled = true;
       cancelBtn.disabled = true;
       try {
-        const res = await window.api.assistantChat({
+        const res = await invokeData(() => window.api.assistantChat({
           confirmTool: confirmData.tool,
           confirmArgs: confirmData.args
+        }));
+        appendAiMessage({
+          role: 'assistant',
+          content: res.message || '',
+          tool: res.tool || confirmData.tool,
+          suggestions: res.suggestions || []
         });
-        appendAiMessage({ role: 'assistant', content: res.message, tool: res.tool || confirmData.tool });
+        aiState.history.push({ role: 'assistant', content: res.message || '', tool: res.tool || confirmData.tool, suggestions: res.suggestions || [] });
+        saveAiHistory();
         const st = await window.api.state();
-        if (st) render(st);
+        if (st?.ok) render(st.data);
       } catch (error) {
         appendAiMessage({ role: 'assistant', content: 'Lỗi thực thi: ' + error.message });
       }
@@ -1888,6 +2082,20 @@ function appendAiMessage({ role, content, tool = '', confirmData = null }) {
     bubble.append(actions);
   }
 
+  if (Array.isArray(suggestions) && suggestions.length) {
+    const sugWrap = document.createElement('div');
+    sugWrap.className = 'ai-bubble__suggestions';
+    for (const label of suggestions.slice(0, 3)) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'ai-bubble__chip';
+      chip.textContent = label;
+      chip.addEventListener('click', () => sendAiPrompt(label));
+      sugWrap.append(chip);
+    }
+    bubble.append(sugWrap);
+  }
+
   list.append(bubble);
   while (list.children.length > 50) list.firstElementChild.remove();
   list.scrollTop = list.scrollHeight;
@@ -1895,85 +2103,220 @@ function appendAiMessage({ role, content, tool = '', confirmData = null }) {
 
 async function loadAiSettings() {
   try {
-    const cfg = await window.api.assistantConfigGet();
+    const cfg = await invokeData(() => window.api.assistantConfigGet());
     document.querySelector('#ai-provider').value = cfg.provider || 'local';
     document.querySelector('#ai-model').value = cfg.model || 'gemini-2.5-flash';
     document.querySelector('#ai-base-url').value = cfg.baseUrl || 'https://api.openai.com/v1';
     document.querySelector('#ai-key-status').textContent = cfg.hasApiKey ? `(Đã lưu: ${cfg.apiKeyPreview})` : '(Chưa có key)';
     updateAiModeBadge(cfg);
+    syncAiSettingsFields();
   } catch {}
+}
+
+function closeSlashMenu() {
+  const menu = document.querySelector('#ai-slash-menu');
+  if (menu) menu.hidden = true;
+}
+
+function renderSlashMenu(queryText) {
+  const menu = document.querySelector('#ai-slash-menu');
+  const input = document.querySelector('#ai-input');
+  if (!menu || !input) return;
+  const q = String(queryText || '').trim().toLowerCase();
+  if (!q.startsWith('/')) {
+    menu.hidden = true;
+    return;
+  }
+  const matches = AI_SLASH_LIST.filter(item => item.command.toLowerCase().startsWith(q) || item.description.toLowerCase().includes(q.slice(1)));
+  if (!matches.length) {
+    menu.hidden = true;
+    return;
+  }
+  menu.replaceChildren(...matches.map(item => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ai-slash-menu__item';
+    const cmd = document.createElement('span');
+    cmd.className = 'ai-slash-menu__cmd';
+    cmd.textContent = item.command.trim();
+    const desc = document.createElement('span');
+    desc.className = 'ai-slash-menu__desc';
+    desc.textContent = item.description;
+    btn.append(cmd, desc);
+    btn.addEventListener('click', () => {
+      menu.hidden = true;
+      if (item.submit) {
+        input.value = '';
+        sendAiPrompt(item.command);
+      } else {
+        input.value = item.command;
+        input.focus();
+      }
+    });
+    return btn;
+  }));
+  menu.hidden = false;
 }
 
 async function initAssistantView() {
   if (!aiState.initialized) {
     aiState.initialized = true;
     await loadAiSettings();
-    appendAiMessage({
-      role: 'assistant',
-      content: 'Xin chào! Tôi là Trợ lý AI của MyStack. Bạn có thể yêu cầu tôi bật/tắt dịch vụ, kiểm tra sức khỏe, xem log, quản lý sites, database, đồng bộ hosts hoặc quét/tạo đa ngôn ngữ. Gõ "giúp" để xem danh sách lệnh nhanh.'
-    });
+    const saved = loadAiHistory();
+    if (saved.length) {
+      aiState.history = saved;
+      aiState.promptHistory = saved.filter(item => item.role === 'user').map(item => item.content);
+      for (const item of saved) {
+        appendAiMessage({
+          role: item.role,
+          content: item.content,
+          tool: item.tool || '',
+          suggestions: item.suggestions || []
+        });
+      }
+    } else {
+      appendAiMessage({
+        role: 'assistant',
+        content: 'Xin chào! Gõ `/` để chọn lệnh nhanh, hoặc yêu cầu tôi **chẩn đoán lỗi**, đổi PHP theo site, kiểm tra `.env`, xem log hay truy vấn `SELECT` chỉ đọc.',
+        suggestions: ['Chẩn đoán lỗi', 'Danh sách PHP', 'Liệt kê sites']
+      });
+    }
   }
 }
 
 async function sendAiPrompt(promptText) {
   const prompt = promptText.trim();
   if (!prompt || aiState.busy) return;
+  closeSlashMenu();
   aiState.busy = true;
   const sendBtn = document.querySelector('#ai-send');
-  sendBtn.disabled = true;
+  const stopBtn = document.querySelector('#ai-stop');
+  sendBtn.hidden = true;
+  if (stopBtn) stopBtn.hidden = false;
   appendAiMessage({ role: 'user', content: prompt });
+  aiState.promptHistory.push(prompt);
+  if (aiState.promptHistory.length > 30) aiState.promptHistory.shift();
+  aiState.promptCursor = -1;
   aiState.history.push({ role: 'user', content: prompt });
   if (aiState.history.length > 30) aiState.history.splice(0, aiState.history.length - 30);
+  saveAiHistory();
 
+  const thinkingEl = showAiThinking();
   try {
-    const res = await window.api.assistantChat({
+    const res = await invokeData(() => window.api.assistantChat({
       prompt,
-      history: aiState.history.slice(-8)
-    });
+      history: aiState.history.slice(-8).map(item => ({ role: item.role, content: item.content }))
+    }));
+    thinkingEl.remove();
+    aiState.thinkingLabel = null;
+    const msg = res.message || '';
     if (res.type === 'confirm') {
       appendAiMessage({
         role: 'assistant',
-        content: res.message,
+        content: msg,
         tool: res.tool,
         confirmData: { tool: res.tool, args: res.args }
       });
     } else {
       appendAiMessage({
         role: 'assistant',
-        content: res.message,
-        tool: res.tool || ''
+        content: msg,
+        tool: res.tool || '',
+        suggestions: res.suggestions || []
       });
-      aiState.history.push({ role: 'assistant', content: res.message });
+      aiState.history.push({
+        role: 'assistant',
+        content: msg,
+        tool: res.tool || '',
+        suggestions: res.suggestions || []
+      });
       if (aiState.history.length > 30) aiState.history.splice(0, aiState.history.length - 30);
+      saveAiHistory();
       if (res.uiAction?.view) {
-        switchView(res.uiAction.view);
+        showView(res.uiAction.view);
         if (res.uiAction.action === 'open_scaffold') {
           document.querySelector('#open-scaffold-site')?.click();
         }
       }
       const st = await window.api.state();
-      if (st) render(st);
+      if (st?.ok) render(st.data);
     }
   } catch (error) {
-    appendAiMessage({ role: 'assistant', content: 'Lỗi: ' + error.message });
+    thinkingEl.remove();
+    aiState.thinkingLabel = null;
+    appendAiMessage({
+      role: 'assistant',
+      content: 'Lỗi: ' + error.message,
+      suggestions: ['Chẩn đoán lỗi', 'Trạng thái hệ thống']
+    });
   } finally {
     aiState.busy = false;
-    sendBtn.disabled = false;
+    sendBtn.hidden = false;
+    if (stopBtn) stopBtn.hidden = true;
     document.querySelector('#ai-input').focus();
   }
 }
 
+window.api.onAssistantProgress?.(info => {
+  if (!aiState.thinkingLabel) return;
+  if (info?.stage === 'tool' && info.tool) {
+    aiState.thinkingLabel.textContent = `Đang chạy ${info.tool}…`;
+  } else if (info?.stage === 'thinking') {
+    aiState.thinkingLabel.textContent = info.step > 1 ? `Đang tổng hợp (bước ${info.step})…` : 'Đang suy nghĩ…';
+  }
+});
+
 document.querySelector('#ai-toggle-settings').addEventListener('click', () => {
   const panel = document.querySelector('#ai-settings-panel');
   panel.hidden = !panel.hidden;
+  setAiSettingsNotice('');
+});
+document.querySelector('#ai-provider').addEventListener('change', event => {
+  const modelInput = document.querySelector('#ai-model');
+  const val = event.target.value;
+  if (val === 'openai' && (!modelInput.value.trim() || modelInput.value.trim() === 'gemini-2.5-flash')) {
+    modelInput.value = 'gpt-4o-mini';
+  } else if (val === 'gemini' && (!modelInput.value.trim() || modelInput.value.trim() === 'gpt-4o-mini')) {
+    modelInput.value = 'gemini-2.5-flash';
+  }
+  syncAiSettingsFields();
+});
+document.querySelector('#ai-stop')?.addEventListener('click', () => {
+  request(() => window.api.assistantAbort());
 });
 document.querySelector('#ai-clear-chat').addEventListener('click', () => {
   aiState.history = [];
+  saveAiHistory();
   document.querySelector('#ai-messages').replaceChildren();
   appendAiMessage({
     role: 'assistant',
-    content: 'Đã làm mới hội thoại. Bạn cần tôi hỗ trợ thao tác gì trên MyStack?'
+    content: 'Đã làm mới hội thoại. Bạn cần tôi hỗ trợ thao tác gì trên MyStack?',
+    suggestions: ['Chẩn đoán lỗi', 'Danh sách PHP', 'Liệt kê sites', 'Trạng thái hệ thống']
   });
+});
+document.querySelector('#ai-clear-key-btn')?.addEventListener('click', async () => {
+  const saved = await mutate(() => window.api.assistantConfigSet({ clearKey: true }), 'Đã xóa API Key.');
+  if (saved) {
+    document.querySelector('#ai-api-key').value = '';
+    document.querySelector('#ai-key-status').textContent = '(Chưa có key)';
+    updateAiModeBadge(saved);
+    setAiSettingsNotice('Đã xóa API Key đã lưu.', false);
+  }
+});
+document.querySelector('#ai-test-btn')?.addEventListener('click', async () => {
+  const payload = {
+    provider: document.querySelector('#ai-provider').value,
+    model: document.querySelector('#ai-model').value.trim(),
+    baseUrl: document.querySelector('#ai-base-url').value.trim(),
+    apiKey: document.querySelector('#ai-api-key').value
+  };
+  setAiSettingsNotice('Đang kiểm tra kết nối tới LLM…', false);
+  try {
+    const res = await invokeData(() => window.api.assistantConfigTest(payload));
+    setAiSettingsNotice(`Kết nối thành công (${res.provider} · ${res.model} · ${res.latencyMs}ms): "${res.reply}"`, false);
+  } catch (error) {
+    setAiSettingsNotice(error.message, true);
+  }
 });
 document.querySelector('#ai-settings-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -1988,6 +2331,7 @@ document.querySelector('#ai-settings-form').addEventListener('submit', async eve
     document.querySelector('#ai-api-key').value = '';
     document.querySelector('#ai-key-status').textContent = saved.hasApiKey ? `(Đã lưu: ${saved.apiKeyPreview})` : '(Chưa có key)';
     updateAiModeBadge(saved);
+    setAiSettingsNotice('');
     document.querySelector('#ai-settings-panel').hidden = true;
   }
 });
@@ -1996,7 +2340,39 @@ document.querySelector('#ai-form').addEventListener('submit', event => {
   const input = document.querySelector('#ai-input');
   const val = input.value;
   input.value = '';
+  closeSlashMenu();
   sendAiPrompt(val);
+});
+document.querySelector('#ai-input').addEventListener('input', event => {
+  renderSlashMenu(event.currentTarget.value);
+});
+document.querySelector('#ai-input').addEventListener('keydown', event => {
+  const input = event.currentTarget;
+  if (event.key === 'Escape') {
+    closeSlashMenu();
+    return;
+  }
+  if (!aiState.promptHistory.length) return;
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (aiState.promptCursor === -1) aiState.promptCursor = aiState.promptHistory.length - 1;
+    else if (aiState.promptCursor > 0) aiState.promptCursor -= 1;
+    input.value = aiState.promptHistory[aiState.promptCursor] || '';
+  } else if (event.key === 'ArrowDown' && aiState.promptCursor !== -1) {
+    event.preventDefault();
+    if (aiState.promptCursor < aiState.promptHistory.length - 1) {
+      aiState.promptCursor += 1;
+      input.value = aiState.promptHistory[aiState.promptCursor] || '';
+    } else {
+      aiState.promptCursor = -1;
+      input.value = '';
+    }
+  }
+});
+document.addEventListener('click', event => {
+  if (!document.querySelector('#ai-form')?.contains(event.target)) {
+    closeSlashMenu();
+  }
 });
 document.querySelectorAll('[data-ai-prompt]').forEach(btn => {
   btn.addEventListener('click', () => sendAiPrompt(btn.dataset.aiPrompt || ''));
@@ -2087,7 +2463,7 @@ async function refreshDeployMeta(directory) {
     return;
   }
   try {
-    const meta = await window.api.deployMeta(directory);
+    const meta = await invokeData(() => window.api.deployMeta(directory));
     badge.className = 'status ' + (meta.hasEnv ? 'status--running' : 'status--installed');
     badge.textContent = meta.hasEnv ? 'Có .env' : 'Không có .env';
     if (meta.suggestedDb) {
@@ -2107,7 +2483,7 @@ async function initDeployView() {
   const siteOpts = sitesList.map(s => {
     const o = document.createElement('option');
     o.value = s.directory;
-    o.textContent = `${s.name} (${s.domain})`;
+    o.textContent = `${s.name} (${s.host})`;
     return o;
   });
   if (!siteOpts.length) {
@@ -2127,29 +2503,34 @@ async function initDeployView() {
   }
 
   const dbSelect = document.querySelector('#deploy-local-db');
+  const prevDb = dbSelect.value;
+  let dbs = [];
   try {
-    const dbs = await window.api.databases();
-    const dbOpts = [
-      (() => {
-        const o = document.createElement('option');
-        o.value = '';
-        o.textContent = '— Không export database —';
-        return o;
-      })(),
-      ...(dbs || []).map(name => {
-        const o = document.createElement('option');
-        o.value = name;
-        o.textContent = name;
-        return o;
-      })
-    ];
-    dbSelect.replaceChildren(...dbOpts);
+    dbs = await invokeData(() => window.api.databases()) || [];
   } catch {}
+  const dbOpts = [
+    (() => {
+      const o = document.createElement('option');
+      o.value = '';
+      o.textContent = '— Không export database —';
+      return o;
+    })(),
+    ...dbs.map(name => {
+      const o = document.createElement('option');
+      o.value = name;
+      o.textContent = name;
+      return o;
+    })
+  ];
+  dbSelect.replaceChildren(...dbOpts);
+  if (prevDb && dbs.includes(prevDb)) {
+    dbSelect.value = prevDb;
+  }
 
   if (!deployState.initialized) {
     deployState.initialized = true;
     try {
-      deployState.profiles = await window.api.deployProfilesList();
+      deployState.profiles = await invokeData(() => window.api.deployProfilesList()) || [];
       renderDeployProfiles();
       if (deployState.profiles.length) {
         renderDeployProfiles(deployState.profiles[0].id);
@@ -2170,10 +2551,10 @@ document.querySelector('#deploy-site-select').addEventListener('change', async e
 });
 
 document.querySelector('#deploy-pick-folder').addEventListener('click', async () => {
-  const picked = await window.api.pickFolder();
-  if (picked) {
-    document.querySelector('#deploy-project-path').value = picked;
-    await refreshDeployMeta(picked);
+  const picked = await request(() => window.api.pickFolder());
+  if (picked?.path) {
+    document.querySelector('#deploy-project-path').value = picked.path;
+    await refreshDeployMeta(picked.path);
   }
 });
 
@@ -2188,7 +2569,7 @@ document.querySelector('#deploy-profile-save').addEventListener('click', async (
   if (!data.host) { setDeployNotice('Vui lòng nhập FTP Host trước khi lưu hồ sơ.', true); return; }
   const saved = await mutate(() => window.api.deployProfilesSave(data), 'Đã lưu hồ sơ Host Demo.');
   if (saved) {
-    deployState.profiles = await window.api.deployProfilesList();
+    try { deployState.profiles = await invokeData(() => window.api.deployProfilesList()) || []; } catch {}
     renderDeployProfiles(saved.id);
     setDeployNotice(`Đã lưu hồ sơ "${saved.name}".`, false);
   }
@@ -2206,7 +2587,7 @@ document.querySelector('#deploy-test-btn').addEventListener('click', async () =>
   const ftp = readDeployFtpForm();
   setDeployNotice('Đang kiểm tra kết nối FTP…', false);
   try {
-    const res = await window.api.deployTest(ftp);
+    const res = await invokeData(() => window.api.deployTest(ftp));
     setDeployNotice(res.message, false);
     showNotice(res.message);
   } catch (error) {
@@ -2235,7 +2616,7 @@ document.querySelector('#deploy-run-btn').addEventListener('click', async () => 
   syncDbBtn.disabled = true;
 
   try {
-    const res = await window.api.deployRun({
+    const res = await invokeData(() => window.api.deployRun({
       projectDir,
       ftpConfig: ftp,
       dbConfig: {
@@ -2255,7 +2636,7 @@ document.querySelector('#deploy-run-btn').addEventListener('click', async () => 
         autoConfigEnv: document.querySelector('#deploy-auto-env').checked,
         includeVendor: document.querySelector('#deploy-include-vendor').checked
       }
-    });
+    }));
 
     const panel = document.querySelector('#deploy-result-panel');
     const log = document.querySelector('#deploy-result-log');
@@ -2317,7 +2698,7 @@ document.querySelector('#deploy-sync-db-btn').addEventListener('click', async ()
   syncDbBtn.disabled = true;
 
   try {
-    const res = await window.api.deploySyncDb({
+    const res = await invokeData(() => window.api.deploySyncDb({
       projectDir,
       ftpConfig: ftp,
       dbConfig: {
@@ -2332,7 +2713,7 @@ document.querySelector('#deploy-sync-db-btn').addEventListener('click', async ()
         cleanTables: document.querySelector('#deploy-clean-db').checked,
         importMode: ftp.importMode
       }
-    });
+    }));
 
     const panel = document.querySelector('#deploy-result-panel');
     const log = document.querySelector('#deploy-result-log');
@@ -2369,7 +2750,7 @@ document.querySelector('#deploy-sync-db-btn').addEventListener('click', async ()
 });
 
 document.querySelector('#deploy-open-demo').addEventListener('click', () => {
-  if (deployState.lastDemoUrl) window.api.openUrl(deployState.lastDemoUrl);
+  if (deployState.lastDemoUrl) request(() => window.api.openUrl(deployState.lastDemoUrl));
 });
 
 window.api.onDeployProgress(progress => {

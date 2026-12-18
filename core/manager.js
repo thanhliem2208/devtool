@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
-const { waitForPort, checkPort } = require('./ports');
+const { waitForPort, waitForPortFree } = require('./ports');
 const { createLogger } = require('./logger');
 const { render } = require('./template');
 const { writeVhosts } = require('./vhosts');
@@ -39,13 +39,15 @@ class ServiceManager {
       let apacheConfig = null;
       if (id === 'apache') {
         const serviceMap = this.services instanceof Map ? this.services : new Map(this.services.map(item => [item.id, item]));
+        const defaultPhp = serviceMap.get(context.phpRuntime);
+        context.phpRuntimeDir = defaultPhp?.installDir ? path.resolve(this.paths.root, defaultPhp.installDir) : path.join(this.paths.bin, 'php', context.phpRuntime);
         const sites = applyHttps(loadSites(this.paths.sites, this.paths.www, context.tld, context.phpRuntime), context);
         const certificates = await prepareCertificates(this.paths, sites);
         apacheConfig = writeVhosts(this.paths, context, serviceMap, certificates).content;
         if (sites.some(site => site.enabled !== false && site.https)) context.sslPort = context.apacheSslPort;
       }
       const ports = [service.port, ...(service.additionalPorts ?? []), id === 'apache' && context.sslPort ? context.sslPort : null].filter(Boolean).map(port => Number(replaceValue(port, context)));
-      for (const port of ports) if (!await checkPort(port)) throw new Error(`Cổng ${port} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);
+      for (const port of ports) if (!await waitForPortFree(port, 2500)) throw new Error(`Cổng ${port} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);
       prepareTemplates(service.templates, context, this.paths.root, service.source && path.dirname(service.source) === this.paths.services ? path.dirname(this.paths.templates) : this.paths.root);
       if (service.init && !fs.existsSync(path.join(this.paths.data, id, '.initialized'))) {
         if (id === 'mysql') {
@@ -130,13 +132,24 @@ function prepareTemplates(templates, variables, root, sourceRoot = root) {
 function terminateProcess(child, timeout) {
   return new Promise(resolve => {
     if (child.exitCode !== null) return resolve();
+    let settled = false;
+    let exited = false;
+    let killed = !(process.platform === 'win32' && child.pid);
+    const finish = () => {
+      if (settled || !exited || !killed) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
     const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
       if (process.platform === 'win32' && child.pid) execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => resolve());
       else { child.kill('SIGKILL'); resolve(); }
     }, timeout);
-    child.once('exit', () => { clearTimeout(timer); resolve(); });
+    child.once('exit', () => { exited = true; finish(); });
     if (process.platform === 'win32' && child.pid) {
-      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => { killed = true; finish(); });
     } else child.kill();
   });
 }

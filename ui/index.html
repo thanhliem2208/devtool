@@ -17,7 +17,7 @@
         <strong class="brand__name">MyStack</strong>
         <span class="brand__sub">Local Dev Suite</span>
       </div>
-      <span class="brand__badge">v0.3.5</span>
+      <span class="brand__badge">v0.4.1</span>
     </div>
 
     <nav class="navigation" aria-label="Điều hướng chính">
@@ -513,7 +513,7 @@
       <p class="notice" id="ml-notice" role="status" hidden></p>
 
       <div class="multilang-layout">
-        <section class="panel" aria-labelledby="ml-conn-title">
+        <section class="panel panel--overflow" aria-labelledby="ml-conn-title">
           <header class="panel__header">
             <div class="panel__heading">
               <h2 class="panel__title" id="ml-conn-title">1. Chọn &amp; kết nối CSDL</h2>
@@ -547,13 +547,13 @@
 
             <div class="multilang-db-row">
               <div class="db-combobox" id="ml-db-combobox">
-                <label class="form-field" for="ml-db-input">
-                  <span class="form-field__label">Cơ sở dữ liệu mục tiêu (tìm kiếm hoặc nhập thủ công)</span>
+                <div class="form-field">
+                  <label class="form-field__label" for="ml-db-input">Cơ sở dữ liệu mục tiêu (tìm kiếm hoặc nhập thủ công)</label>
                   <div class="db-combobox__control">
                     <input class="field db-combobox__input" id="ml-db-input" type="text" autocomplete="off" placeholder="Tìm hoặc nhập tên CSDL…">
-                    <button class="button button--quiet button--compact db-combobox__toggle" id="ml-db-toggle" type="button" aria-label="Mở danh sách CSDL">▾</button>
+                    <button class="button db-combobox__toggle" id="ml-db-toggle" type="button" aria-label="Mở danh sách CSDL">▾</button>
                   </div>
-                </label>
+                </div>
                 <div class="db-combobox__menu" id="ml-db-menu" hidden></div>
               </div>
               <div class="multilang-db-actions">
@@ -669,22 +669,32 @@
             <select class="field" id="ai-provider" name="provider">
               <option class="field__option" value="local">Offline Engine (Không cần API Key)</option>
               <option class="field__option" value="gemini">Google Gemini API</option>
-              <option class="field__option" value="openai">OpenAI / Tương thích</option>
+              <option class="field__option" value="openai">OpenAI / Ollama / Tương thích</option>
             </select>
           </label>
-          <label class="form-field" for="ai-model">
+          <label class="form-field" id="ai-field-model" for="ai-model">
             <span class="form-field__label">Model</span>
-            <input class="field" id="ai-model" name="model" type="text" placeholder="gemini-2.5-flash hoặc gpt-4o-mini">
+            <input class="field" id="ai-model" name="model" type="text" list="ai-model-presets" placeholder="gemini-2.5-flash hoặc gpt-4o-mini">
+            <datalist class="field__datalist" id="ai-model-presets"></datalist>
           </label>
-          <label class="form-field" for="ai-base-url">
+          <label class="form-field" id="ai-field-base-url" for="ai-base-url">
             <span class="form-field__label">Base URL (OpenAI-compatible)</span>
-            <input class="field" id="ai-base-url" name="baseUrl" type="url" placeholder="https://api.openai.com/v1">
+            <input class="field" id="ai-base-url" name="baseUrl" type="url" list="ai-baseurl-presets" placeholder="https://api.openai.com/v1">
+            <datalist class="field__datalist" id="ai-baseurl-presets">
+              <option class="field__option" value="https://api.openai.com/v1"></option>
+              <option class="field__option" value="http://localhost:11434/v1"></option>
+              <option class="field__option" value="https://api.deepseek.com/v1"></option>
+              <option class="field__option" value="https://api.groq.com/openai/v1"></option>
+            </datalist>
           </label>
-          <label class="form-field" for="ai-api-key">
+          <label class="form-field" id="ai-field-api-key" for="ai-api-key">
             <span class="form-field__label">API Key <span class="item-name__sub" id="ai-key-status"></span></span>
             <input class="field" id="ai-api-key" name="apiKey" type="password" placeholder="Nhập API key mới (để trống để giữ nguyên)">
           </label>
+          <p class="notice ai-settings-notice" id="ai-settings-notice" role="status" hidden></p>
           <div class="ai-settings-actions">
+            <button class="button button--quiet" id="ai-clear-key-btn" type="button">Xóa API Key</button>
+            <button class="button" id="ai-test-btn" type="button">Kiểm tra kết nối</button>
             <button class="button button--primary" type="submit">Lưu cấu hình AI</button>
           </div>
         </form>
@@ -696,20 +706,22 @@
             <h2 class="panel__title" id="ai-chat-title">Hội thoại điều khiển</h2>
           </div>
           <div class="ai-quick-chips" id="ai-quick-chips">
-            <button class="lang-chip" type="button" data-ai-prompt="Kiểm tra trạng thái hệ thống">Kiểm tra trạng thái</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Bật tất cả dịch vụ">Bật tất cả</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Liệt kê sites">Liệt kê sites</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Liệt kê database">Liệt kê DB</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Quét đa ngôn ngữ">Quét đa ngôn ngữ</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Đồng bộ hosts">Đồng bộ hosts</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Xem 20 dòng log apache">Log Apache</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Chẩn đoán lỗi">Chẩn đoán lỗi</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Kiểm tra trạng thái hệ thống">Trạng thái</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Liệt kê sites">Sites</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Danh sách PHP">PHP</button>
+            <button class="lang-chip" type="button" data-ai-prompt="Liệt kê database">Databases</button>
           </div>
         </header>
 
         <div class="ai-messages" id="ai-messages" role="log" aria-live="polite"></div>
 
         <form class="ai-composer" id="ai-form">
-          <input class="field ai-composer__input" id="ai-input" type="text" autocomplete="off" placeholder="Nhập yêu cầu (vd: bật apache, liệt kê database, thêm ngôn ngữ en cho nasani_db…)">
+          <div class="ai-composer__wrap">
+            <div class="ai-slash-menu" id="ai-slash-menu" hidden></div>
+            <input class="field ai-composer__input" id="ai-input" type="text" autocomplete="off" placeholder="Nhập lệnh hoặc gõ / để xem lệnh nhanh…">
+          </div>
+          <button class="button button--danger" id="ai-stop" type="button" hidden>Dừng</button>
           <button class="button button--primary" id="ai-send" type="submit">Gửi</button>
         </form>
       </section>
@@ -746,13 +758,13 @@
 
           <div class="multilang-panel-body">
             <div class="deploy-grid-2">
-              <label class="form-field" for="deploy-site-select">
-                <span class="form-field__label">Dự án (Sites trong www)</span>
+              <div class="form-field">
+                <label class="form-field__label" for="deploy-site-select">Dự án (Sites trong www)</label>
                 <div class="inline-create">
-                  <select class="field" id="deploy-site-select"></select>
-                  <button class="button" id="deploy-pick-folder" type="button">Chọn thư mục khác…</button>
+                  <select class="field deploy-site-select" id="deploy-site-select"></select>
+                  <button class="button deploy-pick-btn" id="deploy-pick-folder" type="button">Chọn thư mục khác…</button>
                 </div>
-              </label>
+              </div>
 
               <label class="form-field" for="deploy-local-db">
                 <span class="form-field__label">Database Local cần Export (.sql)</span>
@@ -1003,7 +1015,7 @@
       </div>
       <label class="check-item" for="site-create-autosync">
         <input class="check-item__input" id="site-create-autosync" name="autoSync" type="checkbox" checked>
-        <span class="check-item__label">Tự đồng bộ hosts &amp; tải lại Apache sau khi tạo</span>
+        <span class="check-item__label">Tự đồng bộ hosts sau khi tạo</span>
       </label>
       <footer class="modal__actions">
         <button class="button button--primary" type="submit">Tạo dự án</button>
@@ -1123,7 +1135,7 @@
               </label>
               <label class="check-item" for="scaffold-autosync">
                 <input class="check-item__input" id="scaffold-autosync" name="autoSync" type="checkbox" checked>
-                <span class="check-item__label">Tự đồng bộ hosts &amp; tải lại Apache sau khi tạo</span>
+                <span class="check-item__label">Tự đồng bộ hosts sau khi tạo</span>
               </label>
             </div>
           </details>
