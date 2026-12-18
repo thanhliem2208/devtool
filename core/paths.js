@@ -18,10 +18,11 @@ function createPaths(root, bundledRoot = root) {
     processes: path.join(base, 'data', 'processes.json'),
     backups: path.join(base, 'data', 'backups'),
     downloads: path.join(base, 'data', 'downloads'),
+    sqlSamples: path.join(base, 'data', 'sql_samples'),
     tmp: path.join(base, 'data', 'tmp')
   };
   paths.ensureData = () => {
-    for (const directory of [paths.bin, paths.data, paths.www, paths.runtime, paths.logs, paths.backups, paths.downloads, paths.tmp]) fs.mkdirSync(directory, { recursive: true });
+    for (const directory of [paths.bin, paths.data, paths.www, paths.runtime, paths.logs, paths.backups, paths.downloads, paths.sqlSamples, paths.tmp]) fs.mkdirSync(directory, { recursive: true });
     return paths;
   };
   return paths;

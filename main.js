@@ -10,6 +10,7 @@ const { render } = require('./core/template');
 const { installZip, installPhar, applyPostInstall, downloadArchive } = require('./core/installer');
 const { isRecord, validateServiceId, validateUrl, validateLogRequest } = require('./core/electron');
 const sites = require('./core/sites');
+const scaffold = require('./core/scaffold');
 const vhosts = require('./core/vhosts');
 const { syncHosts } = require('./core/hosts');
 const { openTerminal } = require('./core/terminal');
@@ -322,22 +323,93 @@ function registerIpc() {
     const result = await dialog.showOpenDialog(windowInstance, { properties: ['openFile'], filters: [{ name: 'ZIP archive', extensions: ['zip'] }] });
     return result.canceled ? null : result.filePaths[0];
   }));
+  ipcMain.handle('dialog:pickFolder', respond(async () => {
+    const result = await dialog.showOpenDialog(windowInstance, { defaultPath: paths.www, properties: ['openDirectory', 'createDirectory'] });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const picked = result.filePaths[0];
+    return {
+      path: picked,
+      relative: sites.formatStoredPath(paths.www, picked),
+      suggestedName: sites.normalizeSiteName(path.basename(picked))
+    };
+  }));
   ipcMain.handle('sites:create', respond(value => exclusive(async () => {
     let name;
-    if (value?.zipPath) {
+    if (value?.existingPath) {
+      name = typeof value.name === 'string' ? value.name.trim().toLowerCase() : '';
+      if (!sites.validName(name)) throw new Error('Tên site chỉ gồm chữ thường, số và dấu gạch ngang.');
+      sites.set(paths.sites, paths.www, settings, services, { name, path: String(value.existingPath) });
+    } else if (value?.zipPath) {
       name = typeof value.name === 'string' ? value.name.trim().toLowerCase() : '';
       if (!sites.validName(name)) throw new Error('Tên site chỉ gồm chữ thường, số và dấu gạch ngang.');
       if (typeof value.zipPath !== 'string' || !fs.existsSync(value.zipPath)) throw new Error('Không tìm thấy tệp ZIP đã chọn.');
-      const destination = path.join(paths.www, name);
+      const parentDir = value.parentPath ? sites.resolveSiteDirectory(paths.www, value.parentPath) : paths.www;
+      const destination = path.join(parentDir, name);
       if (fs.existsSync(destination)) throw new Error('Thư mục site đã tồn tại.');
       await installZip(value.zipPath, destination);
+      if (path.resolve(parentDir) !== path.resolve(paths.www)) {
+        sites.set(paths.sites, paths.www, settings, services, { name, path: destination });
+      }
     } else {
-      name = sites.create(paths.www, value);
+      const source = value?.sourceSite
+        ? sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(item => item.name === String(value.sourceSite).trim().toLowerCase())
+        : null;
+      const created = sites.create(paths.www, { ...value, sourceDir: source?.directory });
+      name = created.name;
+      if (path.resolve(path.dirname(created.directory)) !== path.resolve(paths.www)) {
+        sites.set(paths.sites, paths.www, settings, services, { name, path: created.directory });
+      }
     }
     const list = sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings);
     await prepareCertificates(paths, list);
     regenerateVhosts();
     return { name, sites: list };
+  })));
+  ipcMain.handle('sites:remove', respond(name => exclusive(async () => {
+    const result = sites.remove(paths.sites, paths.www, settings, name);
+    await prepareCertificates(paths, sites.applyHttps(result, settings));
+    regenerateVhosts();
+    return result;
+  })));
+  ipcMain.handle('dialog:pickSql', respond(async () => {
+    const result = await dialog.showOpenDialog(windowInstance, { defaultPath: paths.www, properties: ['openFile'], filters: [{ name: 'SQL file', extensions: ['sql'] }] });
+    return result.canceled ? null : result.filePaths[0];
+  }));
+  ipcMain.handle('scaffold:info', respond(() => ({
+    www: paths.www,
+    sqlSamplesDir: paths.sqlSamples,
+    ...scaffold.listParents(paths.www),
+    sources: scaffold.listSources(paths.www, path.join(paths.www, 'toolv2'), paths.sqlSamples),
+    randomKey: scaffold.randomKey(),
+    mysqlPort: settings.mysqlPort,
+    apachePort: settings.apachePort,
+    apacheSslPort: settings.apacheSslPort,
+    httpsAllSites: Boolean(settings.httpsAllSites),
+    tld: settings.tld
+  })));
+  ipcMain.handle('scaffold:envTemplate', respond(sourcePath => scaffold.readEnvTemplate(typeof sourcePath === 'string' ? sourcePath : '')));
+  ipcMain.handle('scaffold:create', respond(value => exclusive(async () => {
+    const result = await scaffold.scaffoldProject({
+      www: paths.www,
+      parent: value?.parent || '',
+      projectName: value?.projectName || '',
+      sourceType: value?.sourceType || 'folder',
+      sourcePath: value?.sourcePath || '',
+      speedMode: value?.speedMode || 'turbo',
+      overwrite: Boolean(value?.overwrite),
+      envVars: value?.envVars || {},
+      dbApi: value?.dbMode && value.dbMode !== 'none' ? databaseApi() : null,
+      dbName: value?.dbName || '',
+      dbMode: value?.dbMode || 'none',
+      sqlFile: value?.sqlFile || ''
+    });
+    if (result.parent) {
+      sites.set(paths.sites, paths.www, settings, services, { name: result.siteName, path: result.destDir });
+    }
+    const list = sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings);
+    await prepareCertificates(paths, list);
+    regenerateVhosts();
+    return { result, sites: list };
   })));
   ipcMain.handle('sites:set', respond(value => exclusive(async () => {
     const php = value?.php || settings.phpRuntime;
@@ -366,7 +438,8 @@ function registerIpc() {
   })));
   ipcMain.handle('open:url', respond(url => shell.openExternal(validateUrl(url))));
   ipcMain.handle('open:path', respond(key => {
-    if (!['root', 'logs', 'www', 'downloads', 'backups'].includes(key)) throw new Error('Unknown folder');
+    if (!['root', 'logs', 'www', 'downloads', 'backups', 'sqlSamples'].includes(key)) throw new Error('Unknown folder');
+    if (key === 'sqlSamples') fs.mkdirSync(paths.sqlSamples, { recursive: true });
     return shell.openPath(paths[key]);
   }));
   ipcMain.handle('open:config', respond(key => {
@@ -387,7 +460,7 @@ function registerIpc() {
   }));
   ipcMain.handle('open:site', respond(name => {
     if (typeof name !== 'string' || !sites.validName(name)) throw new Error('Tên site không hợp lệ.');
-    const site = sites.scanSites(paths.www, settings.tld).find(item => item.name === name);
+    const site = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(item => item.name === name);
     if (!site) throw new Error('Không tìm thấy site.');
     const error = shell.openPath(site.directory);
     return error.then(message => { if (message) throw new Error(message); });

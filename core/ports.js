@@ -35,8 +35,10 @@ function waitForPort(port, timeout = 10000, host = '127.0.0.1') {
 }
 
 async function listProcesses() {
-  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CreationDate) | ConvertTo-Json -Compress'], { windowsHide: true, timeout: 20000, maxBuffer: 8 * 1024 * 1024 });
-  return JSON.parse(stdout.replace(/^\uFEFF/, '') || '[]');
+  const script = 'try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}; @(Get-CimInstance Win32_Process -Filter "ExecutablePath IS NOT NULL" | Select-Object ProcessId,ParentProcessId,ExecutablePath,CreationDate) | ConvertTo-Json -Compress';
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20000, maxBuffer: 8 * 1024 * 1024 });
+  const parsed = JSON.parse(stdout.replace(/^\uFEFF/, '') || '[]');
+  return Array.isArray(parsed) ? parsed : [parsed];
 }
 
 function ownedProcesses(records, processes, bin) {
@@ -67,6 +69,7 @@ async function cleanupOrphans(file, bin, inspect = listProcesses, terminate = as
 }
 
 async function rememberProcesses(file, bin, children, inspect = listProcesses) {
+  if (!children.size && !fs.existsSync(file)) return [];
   const processes = await inspect();
   const roots = new Set([...children.values()].map(child => child.pid));
   const selected = new Set(roots);

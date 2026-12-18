@@ -17,7 +17,7 @@
         <strong class="brand__name">MyStack</strong>
         <span class="brand__sub">Local Dev Suite</span>
       </div>
-      <span class="brand__badge">v0.3.4</span>
+      <span class="brand__badge">v0.3.5</span>
     </div>
 
     <nav class="navigation" aria-label="Điều hướng chính">
@@ -171,7 +171,8 @@
           <button class="button" id="trust-ca" type="button">Tin cậy CA</button>
           <button class="button" id="restart-apache" type="button">Khởi động lại Apache</button>
           <button class="button" id="sync-hosts" type="button">Đồng bộ hosts</button>
-          <button class="button button--primary" id="open-create-site" type="button">+ Tạo site</button>
+          <button class="button" id="open-create-site" type="button">+ Tạo site</button>
+          <button class="button button--primary" id="open-scaffold-site" type="button">⚡ Tạo nhanh dự án</button>
         </div>
       </header>
 
@@ -521,19 +522,34 @@
         <h2 class="modal__title" id="site-create-title">Tạo dự án mới</h2>
         <button class="button button--quiet button--compact" id="site-create-cancel" type="button" aria-label="Đóng">✕</button>
       </header>
-      <p class="modal__desc">Tạo mới trong <code class="inline-code">www</code> từ mẫu trống, nhân bản dự án có sẵn hoặc giải nén từ file <code class="inline-code">.zip</code>.</p>
-      <label class="form-field" for="site-create-name">
-        <span class="form-field__label">Tên thư mục mới (chữ thường, số, gạch ngang)</span>
-        <input class="field" id="site-create-name" name="name" type="text" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="63" placeholder="ví dụ: shop-moi" required>
-      </label>
+      <p class="modal__desc">Tạo mới trong <code class="inline-code">www</code> (hoặc thư mục con như <code class="inline-code">www/26t12</code>), hoặc trỏ tới thư mục dự án có sẵn.</p>
       <label class="form-field" for="site-create-mode">
         <span class="form-field__label">Nguồn khởi tạo</span>
         <select class="field" id="site-create-mode" name="mode">
           <option class="field__option" value="plain">Mẫu trống · PHP thuần (index.php)</option>
           <option class="field__option" value="public">Mẫu trống · Public root (public/index.php)</option>
+          <option class="field__option" value="existing">Chọn thư mục dự án có sẵn</option>
           <option class="field__option" value="clone">Nhân bản từ dự án mẫu trong www</option>
           <option class="field__option" value="zip">Giải nén từ file .zip (tự đổi tên thư mục)</option>
         </select>
+      </label>
+      <div class="form-field" id="site-existing-row" hidden>
+        <label class="form-field__label" for="site-create-existing-path">Đường dẫn thư mục dự án</label>
+        <div class="inline-create">
+          <input class="field" id="site-create-existing-path" name="existingPath" type="text" placeholder="ví dụ: 26t12/du-an-cua-toi">
+          <button class="button" id="site-pick-existing" type="button">Chọn thư mục…</button>
+        </div>
+      </div>
+      <div class="form-field" id="site-parent-row">
+        <label class="form-field__label" for="site-create-parent-path">Thư mục lưu (tùy chọn, mặc định: www)</label>
+        <div class="inline-create">
+          <input class="field" id="site-create-parent-path" name="parentPath" type="text" placeholder="mặc định: www (ví dụ: 26t12)">
+          <button class="button" id="site-pick-parent" type="button">Chọn thư mục…</button>
+        </div>
+      </div>
+      <label class="form-field" for="site-create-name">
+        <span class="form-field__label">Tên site / domain (chữ thường, số, gạch ngang)</span>
+        <input class="field" id="site-create-name" name="name" type="text" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="63" placeholder="ví dụ: shop-moi" required>
       </label>
       <label class="form-field" id="site-clone-row" for="site-create-source" hidden>
         <span class="form-field__label">Chọn dự án mẫu trong www</span>
@@ -552,6 +568,167 @@
       </label>
       <footer class="modal__actions">
         <button class="button button--primary" type="submit">Tạo dự án</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal modal--scaffold" id="scaffold-dialog" aria-labelledby="scaffold-title">
+    <form class="modal__box" id="scaffold-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="scaffold-title">⚡ Tạo nhanh dự án mới</h2>
+        <button class="button button--quiet button--compact" id="scaffold-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+
+      <div class="scaffold-layout">
+        <div class="scaffold-form">
+          <section class="scaffold-section">
+            <h3 class="scaffold-section__title">1. Thư mục cha (Parent Folder)</h3>
+            <div class="scaffold-row">
+              <select class="field" id="scaffold-parent-mode" name="parentMode" aria-label="Chế độ thư mục cha">
+                <option class="field__option" value="existing">Chọn thư mục có sẵn trong www/</option>
+                <option class="field__option" value="new">Tạo thư mục cha mới</option>
+                <option class="field__option" value="root">Thư mục gốc www/</option>
+              </select>
+              <select class="field" id="scaffold-parent-select" name="parentExisting" aria-label="Chọn thư mục cha"></select>
+              <input class="field" id="scaffold-parent-new" name="parentNew" type="text" placeholder="ví dụ: 26t12" hidden>
+            </div>
+          </section>
+
+          <section class="scaffold-section">
+            <h3 class="scaffold-section__title">2. Tên dự án &amp; Đường dẫn</h3>
+            <label class="form-field" for="scaffold-project-name">
+              <span class="form-field__label">Tên dự án (tự chuẩn hóa chữ thường, khoảng trắng → _)</span>
+              <input class="field" id="scaffold-project-name" name="projectName" type="text" placeholder="ví dụ: shop_moi_26" required>
+            </label>
+            <div class="scaffold-path-box">
+              <code class="scaffold-path-box__code" id="scaffold-path-preview">www/</code>
+              <span class="scaffold-path-box__badge" id="scaffold-parent-status">Thư mục gốc</span>
+            </div>
+            <label class="form-field" for="scaffold-access-mode">
+              <span class="form-field__label">Kiểu đường dẫn truy cập (cấu hình .env)</span>
+              <select class="field" id="scaffold-access-mode" name="accessMode" aria-label="Kiểu đường dẫn truy cập">
+                <option class="field__option" value="vhost">🌐 Domain ảo (vd: https://du-an.test/)</option>
+                <option class="field__option" value="path">📁 Đường dẫn đích (vd: http://localhost/thang/du_an/)</option>
+              </select>
+            </label>
+          </section>
+
+          <section class="scaffold-section">
+            <h3 class="scaffold-section__title">3. Cơ sở dữ liệu MySQL (utf8mb4_unicode_ci)</h3>
+            <div class="scaffold-row">
+              <input class="field" id="scaffold-db-name" name="dbName" type="text" readonly aria-label="Tên database">
+              <button class="button button--quiet" id="scaffold-db-custom-toggle" type="button">Tùy chỉnh tên DB</button>
+            </div>
+            <select class="field" id="scaffold-db-mode" name="dbMode" aria-label="Chế độ khởi tạo DB">
+              <option class="field__option" value="empty">Tạo DB rỗng (sẵn sàng nạp dữ liệu)</option>
+              <option class="field__option" value="sample">Nạp CSDL mẫu (.sql)</option>
+              <option class="field__option" value="none">Không tạo DB (chỉ tạo mã nguồn &amp; .env)</option>
+            </select>
+            <div class="inline-create" id="scaffold-sql-sample-row" hidden>
+              <select class="field" id="scaffold-sql-select" name="sqlSample" aria-label="Chọn file SQL mẫu"></select>
+              <button class="button button--quiet" id="scaffold-open-sql-dir" type="button" title="Mở thư mục chứa các file .sql mẫu">📁 Thư mục mẫu</button>
+            </div>
+            <div class="inline-create" id="scaffold-sql-row" hidden>
+              <input class="field" id="scaffold-sql-path" name="sqlFile" type="text" placeholder="Chọn mẫu ở trên hoặc chọn file .sql khác…">
+              <button class="button" id="scaffold-pick-sql" type="button">Chọn .sql khác…</button>
+            </div>
+          </section>
+
+          <section class="scaffold-section">
+            <h3 class="scaffold-section__title">4. Nguồn mã nguồn &amp; Chế độ tốc độ</h3>
+            <div class="scaffold-row">
+              <select class="field" id="scaffold-source-type" name="sourceType" aria-label="Loại nguồn">
+                <option class="field__option" value="folder">Clone từ dự án trong www / www/thư mục</option>
+                <option class="field__option" value="zip">Giải nén từ file .zip</option>
+              </select>
+              <select class="field" id="scaffold-source-folder" name="sourceFolder" aria-label="Chọn dự án nguồn"></select>
+              <select class="field" id="scaffold-source-zip" name="sourceZip" aria-label="Chọn file zip" hidden></select>
+            </div>
+            <div class="inline-create" id="scaffold-zip-pick-row" hidden>
+              <button class="button" id="scaffold-pick-zip" type="button">Chọn file .zip khác…</button>
+              <span class="item-name__sub" id="scaffold-zip-picked-label">Mặc định từ danh sách</span>
+            </div>
+            <select class="field" id="scaffold-speed-mode" name="speedMode" aria-label="Chế độ tốc độ">
+              <option class="field__option" value="turbo">⚡ Siêu tốc (robocopy /MT:64 + Junction node_modules &amp; vendor)</option>
+              <option class="field__option" value="full">📦 Độc lập hoàn toàn (sao chép toàn bộ node_modules &amp; vendor)</option>
+            </select>
+          </section>
+
+          <details class="scaffold-advanced">
+            <summary class="scaffold-advanced__summary">5. Tùy chọn nâng cao (.env, DB Host/Port, Ghi đè)</summary>
+            <div class="scaffold-advanced__body">
+              <label class="form-field" for="scaffold-site-path">
+                <span class="form-field__label">SITE_PATH</span>
+                <input class="field" id="scaffold-site-path" name="sitePath" type="text" placeholder="/26t12/shop_moi/">
+              </label>
+              <div class="form-field">
+                <label class="form-field__label" for="scaffold-random-key">RANDOMKEY (MD5 32 ký tự)</label>
+                <div class="inline-create">
+                  <input class="field" id="scaffold-random-key" name="randomKey" type="text" maxlength="64">
+                  <button class="button button--quiet" id="scaffold-regen-key" type="button">Sinh mã mới</button>
+                </div>
+              </div>
+              <div class="scaffold-row">
+                <label class="form-field" for="scaffold-db-host">
+                  <span class="form-field__label">DB_HOST</span>
+                  <input class="field" id="scaffold-db-host" name="dbHost" type="text" value="127.0.0.1">
+                </label>
+                <label class="form-field" for="scaffold-db-port">
+                  <span class="form-field__label">DB_PORT</span>
+                  <input class="field" id="scaffold-db-port" name="dbPort" type="number" min="1" max="65535" value="3306">
+                </label>
+              </div>
+              <label class="check-item" for="scaffold-overwrite">
+                <input class="check-item__input" id="scaffold-overwrite" name="overwrite" type="checkbox">
+                <span class="check-item__label">Ghi đè thư mục đã có (nếu nạp bảng mẫu sẽ drop &amp; tạo lại DB)</span>
+              </label>
+              <label class="check-item" for="scaffold-autosync">
+                <input class="check-item__input" id="scaffold-autosync" name="autoSync" type="checkbox" checked>
+                <span class="check-item__label">Tự đồng bộ hosts &amp; tải lại Apache sau khi tạo</span>
+              </label>
+            </div>
+          </details>
+        </div>
+
+        <aside class="scaffold-preview">
+          <div class="scaffold-preview__head">
+            <h3 class="scaffold-section__title">6. Xem trước file .env</h3>
+            <button class="button button--quiet button--compact" id="scaffold-copy-env" type="button">Copy .env</button>
+          </div>
+          <pre class="scaffold-env" id="scaffold-env-preview"></pre>
+          <div class="scaffold-meta">
+            <div class="scaffold-meta__item">
+              <span class="scaffold-meta__label">Domain truy cập:</span>
+              <code class="inline-code" id="scaffold-domain-preview">—</code>
+            </div>
+            <div class="scaffold-meta__item">
+              <span class="scaffold-meta__label">Database đích:</span>
+              <code class="inline-code" id="scaffold-db-preview">—</code>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="scaffold-close-btn" type="button">Hủy</button>
+        <button class="button button--primary" id="scaffold-submit-btn" type="submit">⚡ Tạo dự án</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="dialog-drop-db" aria-labelledby="drop-db-title">
+    <form class="modal__box" id="drop-db-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="drop-db-title">Xác nhận xóa database</h2>
+        <button class="button button--quiet button--compact" id="drop-db-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <div class="scaffold-advanced__body">
+        <p class="item-name__sub">Hành động này sẽ xóa vĩnh viễn database <code class="inline-code" id="drop-db-target"></code>. Nhập lại chính xác tên database để xác nhận:</p>
+        <input class="field" id="drop-db-confirm" type="text" autocomplete="off" placeholder="Nhập tên database…" required>
+      </div>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="drop-db-close" type="button">Hủy</button>
+        <button class="button button--danger" type="submit">Xóa database</button>
       </footer>
     </form>
   </dialog>

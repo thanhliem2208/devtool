@@ -1,5 +1,6 @@
 @media (max-width: 960px) {
-  .settings-layout {
+  .settings-layout,
+  .scaffold-layout {
     grid-template-columns: 1fr;
   }
 }

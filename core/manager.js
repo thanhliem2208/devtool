@@ -42,7 +42,7 @@ class ServiceManager {
         const sites = applyHttps(loadSites(this.paths.sites, this.paths.www, context.tld, context.phpRuntime), context);
         const certificates = await prepareCertificates(this.paths, sites);
         apacheConfig = writeVhosts(this.paths, context, serviceMap, certificates).content;
-        if (sites.some(site => site.https)) context.sslPort = context.apacheSslPort;
+        if (sites.some(site => site.enabled !== false && site.https)) context.sslPort = context.apacheSslPort;
       }
       const ports = [service.port, ...(service.additionalPorts ?? []), id === 'apache' && context.sslPort ? context.sslPort : null].filter(Boolean).map(port => Number(replaceValue(port, context)));
       for (const port of ports) if (!await checkPort(port)) throw new Error(`Cổng ${port} đang được sử dụng. Dừng chương trình đang giữ cổng hoặc đổi cổng trong Cài đặt.`);

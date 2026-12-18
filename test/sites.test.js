@@ -23,7 +23,7 @@ const runtimes = new Map([['php83', { kind: 'php' }], ['php84', { kind: 'php' }]
 
 test('sites detect WordPress, Laravel, plain PHP and preserve unrelated overrides', t => {
   const paths = fixture(t);
-  for (const name of ['laravel', 'wordpress', 'plain', 'Invalid_name']) fs.mkdirSync(path.join(paths.www, name));
+  for (const name of ['laravel', 'wordpress', 'plain', '___', '.hidden']) fs.mkdirSync(path.join(paths.www, name));
   fs.mkdirSync(path.join(paths.www, 'laravel', 'public'));
   fs.writeFileSync(path.join(paths.www, 'laravel', 'public', 'index.php'), '<?php');
   fs.writeFileSync(path.join(paths.www, 'laravel', 'artisan'), '');
@@ -37,6 +37,28 @@ test('sites detect WordPress, Laravel, plain PHP and preserve unrelated override
   sites.set(paths.sites, paths.www, defaults, runtimes, { name: 'plain', php: '', docroot: '' });
   assert.equal(sites.load(paths.sites, paths.www, 'local', 'php84').find(site => site.name === 'plain').host, 'plain.local');
   assert.equal(sites.load(paths.sites, paths.www, 'test', 'php84').find(site => site.name === 'plain').php, 'php84');
+});
+
+test('sites normalize underscore/uppercase folders and support custom nested paths', t => {
+  const paths = fixture(t);
+  fs.mkdirSync(path.join(paths.www, 'nasani_85v2'));
+  const nested = path.join(paths.www, '26t12', 'Dự án 1');
+  fs.mkdirSync(path.join(nested, 'public'), { recursive: true });
+  fs.writeFileSync(path.join(nested, 'public', 'index.php'), '<?php');
+  fs.writeFileSync(path.join(nested, 'artisan'), '');
+
+  const scanned = sites.scanSites(paths.www);
+  assert.ok(scanned.some(site => site.name === 'nasani-85v2' && site.directory === path.join(paths.www, 'nasani_85v2')));
+
+  const added = sites.set(paths.sites, paths.www, defaults, runtimes, { name: 'du-an-1', path: nested, php: 'php83' });
+  const custom = added.find(site => site.name === 'du-an-1');
+  assert.ok(custom);
+  assert.equal(custom.type, 'laravel');
+  assert.equal(custom.docroot, path.join(nested, 'public'));
+  assert.equal(custom.pathOverride, '26t12/Dự án 1');
+
+  const afterRemove = sites.remove(paths.sites, paths.www, defaults, 'du-an-1');
+  assert.equal(afterRemove.some(site => site.name === 'du-an-1'), false);
 });
 
 test('site input rejects traversal, injected configuration, unknown runtime and symlink escapes', t => {

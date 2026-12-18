@@ -452,9 +452,18 @@ function renderSites(data = currentState) {
       const openBtn = button('Mở web ↗', () => request(() => window.api.openUrl((site.https ? 'https://' : 'http://') + site.host + ':' + (site.https ? data.settings.apacheSslPort : data.settings.apachePort))));
       const termBtn = button('Terminal', () => request(() => window.api.openTerminal(site.name), 'Đã mở terminal cho ' + site.name), false, 'quiet');
       const folderBtn = button('Thư mục', () => request(() => window.api.openSite(site.name)), false, 'quiet');
+      const pickPathBtn = button('Đổi đường dẫn', async () => {
+        const picked = await request(() => window.api.pickFolder());
+        if (!picked) return;
+        await mutate(() => window.api.setSite({ name: site.name, path: picked.path, php: php.value, docroot: docroot.value.trim(), ...(data.settings.httpsAllSites ? {} : { https: https.checked }), enabled: isEnabled }), 'Đã đổi đường dẫn cho ' + site.name);
+      }, false, 'quiet');
       actionsCell.append(toggleBtn);
       if (isEnabled) actionsCell.append(openBtn);
-      actionsCell.append(termBtn, saveBtn, folderBtn);
+      actionsCell.append(termBtn, saveBtn, folderBtn, pickPathBtn);
+      if (site.pathOverride) {
+        const removeBtn = button('Gỡ', () => mutate(() => window.api.removeSite(site.name), 'Đã gỡ ' + site.name + ' khỏi danh sách'), false, 'quiet');
+        actionsCell.append(removeBtn);
+      }
 
       sub.addEventListener('click', () => {
         const url = (site.https ? 'https://' : 'http://') + site.host;
@@ -471,9 +480,11 @@ function renderSites(data = currentState) {
     if (!site) continue;
     const status = data.hosts.find(item => item.host === site.host)?.status;
     const warnings = [status === 'ready' ? (site.https ? 'https://' : 'http://') + site.host : status === 'conflict' ? 'Hosts xung đột' : 'Cần đồng bộ hosts'];
+    if (site.pathOverride) warnings.push(site.pathOverride);
     if (!runtimes.some(item => item.id === site.php && item.installed)) warnings.push('Thiếu PHP: ' + site.php);
     const sub = row.querySelector('.item-name__sub');
     sub.textContent = warnings.join(' · ');
+    sub.title = site.directory;
     sub.classList.toggle('item-name__sub--warning', status !== 'ready' || warnings.length > 1);
   }
   applySiteSearch();
@@ -500,6 +511,37 @@ function renderTools(data = currentState) {
     select.append(option);
   }
 }
+
+const dropDbDialog = document.querySelector('#dialog-drop-db');
+const dropDbTarget = document.querySelector('#drop-db-target');
+const dropDbConfirm = document.querySelector('#drop-db-confirm');
+let pendingDropDbName = '';
+
+function openDropDbDialog(name) {
+  pendingDropDbName = name;
+  dropDbTarget.textContent = name;
+  dropDbConfirm.value = '';
+  dropDbConfirm.placeholder = name;
+  dropDbDialog.showModal();
+  dropDbConfirm.focus();
+}
+
+document.querySelector('#drop-db-cancel')?.addEventListener('click', () => dropDbDialog.close());
+document.querySelector('#drop-db-close')?.addEventListener('click', () => dropDbDialog.close());
+document.querySelector('#drop-db-form')?.addEventListener('submit', async event => {
+  event.preventDefault();
+  const name = pendingDropDbName;
+  const confirmation = dropDbConfirm.value.trim();
+  if (!name) return;
+  if (confirmation !== name) {
+    showNotice('Nhập đúng tên database "' + name + '" để xác nhận xoá.', true);
+    dropDbConfirm.focus();
+    return;
+  }
+  dropDbDialog.close();
+  await mutate(() => window.api.dropDatabase(name, confirmation), 'Đã xóa ' + name + '.');
+  loadDatabases();
+});
 
 async function loadDatabases() {
   const result = await request(() => window.api.databases());
@@ -546,7 +588,7 @@ function renderDatabases() {
     const pma = button('phpMyAdmin ↗', () => request(() => window.api.openUrl('http://localhost:' + (currentState?.settings.apachePort || 80) + '/phpmyadmin/index.php?db=' + encodeURIComponent(name))));
     const backup = button('Sao lưu', async () => { const result = await mutate(() => window.api.backupDatabase(name), 'Đã backup ' + name + '.'); if (result?.file) showNotice('Đã lưu ' + result.file); });
     const restore = button('Phục hồi', () => mutate(() => window.api.restoreDatabase(name), 'Đã restore ' + name + '.'));
-    const drop = button('Xóa', async () => { const confirmation = window.prompt('Nhập lại tên database để xác nhận:', ''); if (confirmation !== null) { await mutate(() => window.api.dropDatabase(name, confirmation), 'Đã xóa ' + name + '.'); loadDatabases(); } }, false, 'quiet button--danger');
+    const drop = button('Xóa', () => openDropDbDialog(name), false, 'quiet button--danger');
     actionsCell.append(copyEnv, pma, backup, restore, drop);
     row.append(nameCell, statusCell, actionsCell);
     return row;
@@ -740,6 +782,11 @@ const siteCreateDialog = document.querySelector('#site-create-dialog');
 if (siteCreateDialog) {
   let selectedZipPath = '';
   const modeSelect = document.querySelector('#site-create-mode');
+  const existingRow = document.querySelector('#site-existing-row');
+  const existingInput = document.querySelector('#site-create-existing-path');
+  const parentRow = document.querySelector('#site-parent-row');
+  const parentInput = document.querySelector('#site-create-parent-path');
+  const nameInput = document.querySelector('#site-create-name');
   const cloneRow = document.querySelector('#site-clone-row');
   const sourceSelect = document.querySelector('#site-create-source');
   const zipRow = document.querySelector('#site-zip-row');
@@ -747,11 +794,24 @@ if (siteCreateDialog) {
 
   function syncCreateMode() {
     const mode = modeSelect.value;
+    existingRow.hidden = mode !== 'existing';
+    parentRow.hidden = mode === 'existing';
     cloneRow.hidden = mode !== 'clone';
     zipRow.hidden = mode !== 'zip';
   }
 
   modeSelect.addEventListener('change', syncCreateMode);
+  document.querySelector('#site-pick-existing')?.addEventListener('click', async () => {
+    const picked = await request(() => window.api.pickFolder());
+    if (!picked) return;
+    existingInput.value = picked.relative || picked.path;
+    if (!nameInput.value.trim() && picked.suggestedName) nameInput.value = picked.suggestedName;
+  });
+  document.querySelector('#site-pick-parent')?.addEventListener('click', async () => {
+    const picked = await request(() => window.api.pickFolder());
+    if (!picked) return;
+    parentInput.value = picked.relative || picked.path;
+  });
   document.querySelector('#site-pick-zip').addEventListener('click', async () => {
     const file = await request(() => window.api.pickZip());
     if (!file) return;
@@ -762,6 +822,8 @@ if (siteCreateDialog) {
   document.querySelector('#open-create-site')?.addEventListener('click', () => {
     selectedZipPath = '';
     zipLabel.textContent = 'Chưa chọn tệp nào';
+    if (existingInput) existingInput.value = '';
+    if (parentInput) parentInput.value = '';
     sourceSelect.replaceChildren(...(currentState?.sites || []).map(site => {
       const opt = document.createElement('option');
       opt.className = 'field__option';
@@ -778,7 +840,7 @@ if (siteCreateDialog) {
     }
     syncCreateMode();
     siteCreateDialog.showModal();
-    document.querySelector('#site-create-name')?.focus();
+    nameInput?.focus();
   });
   document.querySelector('#site-create-cancel')?.addEventListener('click', () => siteCreateDialog.close());
   document.querySelector('#site-create-form')?.addEventListener('submit', async event => {
@@ -786,9 +848,18 @@ if (siteCreateDialog) {
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') || '').trim().toLowerCase();
     const mode = modeSelect.value;
+    const existingPath = String(form.get('existingPath') || '').trim();
+    const parentPath = String(form.get('parentPath') || '').trim();
+    if (mode === 'existing' && !existingPath) { showNotice('Hãy chọn hoặc nhập đường dẫn thư mục dự án trước.', true); return; }
     if (mode === 'zip' && !selectedZipPath) { showNotice('Hãy chọn file .zip trước.', true); return; }
     if (mode === 'clone' && !sourceSelect.value) { showNotice('Không có dự án mẫu để nhân bản.', true); return; }
-    const payload = mode === 'zip' ? { name, zipPath: selectedZipPath } : mode === 'clone' ? { name, sourceSite: sourceSelect.value } : { name, template: mode };
+    const payload = mode === 'existing'
+      ? { name, existingPath }
+      : mode === 'zip'
+        ? { name, zipPath: selectedZipPath, ...(parentPath ? { parentPath } : {}) }
+        : mode === 'clone'
+          ? { name, sourceSite: sourceSelect.value, ...(parentPath ? { parentPath } : {}) }
+          : { name, template: mode, ...(parentPath ? { parentPath } : {}) };
     const autoSync = form.get('autoSync') === 'on';
     siteCreateDialog.close();
     const created = await mutate(() => window.api.createSite(payload), 'Đã tạo dự án ' + name + '.');
@@ -798,6 +869,393 @@ if (siteCreateDialog) {
         await mutate(() => window.api.syncHosts(), 'Đã đồng bộ hosts.');
         const apache = currentState?.services.find(s => s.id === 'apache');
         if (apache?.state === 'running') await mutate(() => window.api.restart('apache'), 'Đã tải lại Apache.');
+      }
+    }
+  });
+}
+
+const scaffoldDialog = document.querySelector('#scaffold-dialog');
+if (scaffoldDialog) {
+  let scaffoldData = null;
+  let envTemplate = '';
+  let customDbName = false;
+  let customSitePath = false;
+  let pickedZipFile = '';
+
+  const parentMode = document.querySelector('#scaffold-parent-mode');
+  const parentSelect = document.querySelector('#scaffold-parent-select');
+  const parentNew = document.querySelector('#scaffold-parent-new');
+  const projectInput = document.querySelector('#scaffold-project-name');
+  const pathPreview = document.querySelector('#scaffold-path-preview');
+  const parentStatus = document.querySelector('#scaffold-parent-status');
+  const accessModeSelect = document.querySelector('#scaffold-access-mode');
+  const dbNameInput = document.querySelector('#scaffold-db-name');
+  const dbCustomBtn = document.querySelector('#scaffold-db-custom-toggle');
+  const dbModeSelect = document.querySelector('#scaffold-db-mode');
+  const sqlSampleRow = document.querySelector('#scaffold-sql-sample-row');
+  const sqlSelect = document.querySelector('#scaffold-sql-select');
+  const sqlRow = document.querySelector('#scaffold-sql-row');
+  const sqlPathInput = document.querySelector('#scaffold-sql-path');
+  const sourceTypeSelect = document.querySelector('#scaffold-source-type');
+  const sourceFolderSelect = document.querySelector('#scaffold-source-folder');
+  const sourceZipSelect = document.querySelector('#scaffold-source-zip');
+  const zipPickRow = document.querySelector('#scaffold-zip-pick-row');
+  const zipPickedLabel = document.querySelector('#scaffold-zip-picked-label');
+  const speedModeSelect = document.querySelector('#scaffold-speed-mode');
+  const sitePathInput = document.querySelector('#scaffold-site-path');
+  const randomKeyInput = document.querySelector('#scaffold-random-key');
+  const dbHostInput = document.querySelector('#scaffold-db-host');
+  const dbPortInput = document.querySelector('#scaffold-db-port');
+  const envPreview = document.querySelector('#scaffold-env-preview');
+  const domainPreview = document.querySelector('#scaffold-domain-preview');
+  const dbPreview = document.querySelector('#scaffold-db-preview');
+
+  function normProject(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[đĐ]/g, 'd')
+      .toLowerCase()
+      .replace(/\s+/g, '_')
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '');
+  }
+
+  function normSite(value) {
+    return normProject(value).replace(/_/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
+  }
+
+  function activeParent() {
+    if (parentMode.value === 'root') return '';
+    if (parentMode.value === 'new') return parentNew.value.trim().replace(/[\\/]+/g, '').replace(/\s+/g, '_');
+    return parentSelect.value || '';
+  }
+
+  function computeAccess() {
+    const parent = activeParent();
+    const project = normProject(projectInput.value);
+    const siteName = normSite(project);
+    const tld = scaffoldData?.tld || 'test';
+    const mode = accessModeSelect.value || 'vhost';
+    const apachePort = Number(scaffoldData?.apachePort || 80);
+    const apacheSslPort = Number(scaffoldData?.apacheSslPort || 443);
+    const useHttps = scaffoldData?.httpsAllSites !== false;
+    if (mode === 'path') {
+      const sitePath = project ? (parent ? '/' + parent + '/' + project + '/' : '/' + project + '/') : '/';
+      const portSuffix = apachePort !== 80 ? ':' + apachePort : '';
+      return {
+        mode,
+        sitePath,
+        appUrl: 'http://localhost' + portSuffix + '${SITE_PATH}',
+        previewUrl: 'http://localhost' + portSuffix + sitePath
+      };
+    }
+    const scheme = useHttps ? 'https' : 'http';
+    const port = useHttps ? apacheSslPort : apachePort;
+    const defaultPort = useHttps ? 443 : 80;
+    const portSuffix = port !== defaultPort ? ':' + port : '';
+    const host = siteName ? siteName + '.' + tld : 'localhost';
+    return {
+      mode,
+      sitePath: '/',
+      appUrl: scheme + '://' + host + portSuffix + '${SITE_PATH}',
+      previewUrl: siteName ? scheme + '://' + host + portSuffix + '/' : '—'
+    };
+  }
+
+  function buildEnvText() {
+    const access = computeAccess();
+    const sitePath = sitePathInput.value.trim() || access.sitePath;
+    const appUrl = access.appUrl;
+    const dbHost = dbHostInput.value.trim() || '127.0.0.1';
+    const dbPort = dbPortInput.value.trim() || '3306';
+    const dbName = dbNameInput.value.trim();
+    const key = randomKeyInput.value.trim();
+    const lines = (envTemplate || 'RANDOMKEY=\nSITE_PATH=/\nAPP_URL="https://localhost${SITE_PATH}"\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=""\n').replace(/\r\n/g, '\n').split('\n');
+    const setLine = (k, v, q = false) => {
+      const formatted = q ? k + '="' + v + '"' : k + '=' + v;
+      const idx = lines.findIndex(line => line.startsWith(k + '='));
+      if (idx >= 0) lines[idx] = formatted;
+      else lines.push(formatted);
+    };
+    setLine('RANDOMKEY', key);
+    setLine('SITE_PATH', sitePath);
+    setLine('APP_URL', appUrl, true);
+    setLine('DB_HOST', dbHost);
+    setLine('DB_PORT', dbPort);
+    setLine('DB_DATABASE', dbName, true);
+    return lines.join('\n');
+  }
+
+  function syncScaffoldPreview() {
+    const parent = activeParent();
+    const project = normProject(projectInput.value);
+    const siteName = normSite(project);
+    const tld = scaffoldData?.tld || 'test';
+    const baseWww = scaffoldData?.www || 'www';
+    const sep = baseWww.includes('\\') ? '\\' : '/';
+    const fullPath = [baseWww, parent, project].filter(Boolean).join(sep);
+    pathPreview.textContent = fullPath || baseWww;
+
+    if (parentMode.value === 'root') {
+      parentStatus.textContent = 'Thư mục gốc www/';
+    } else if (parent && (scaffoldData?.parents || []).includes(parent)) {
+      parentStatus.textContent = 'Thư mục cha đã có sẵn';
+    } else if (parent) {
+      parentStatus.textContent = 'Sẽ tự động tạo thư mục cha';
+    } else {
+      parentStatus.textContent = 'Chưa nhập thư mục cha';
+    }
+
+    const access = computeAccess();
+    if (!customDbName) {
+      dbNameInput.value = project ? (parent ? parent + '_' + project : project).slice(0, 64) : '';
+    }
+    if (!customSitePath) {
+      sitePathInput.value = access.sitePath;
+    }
+
+    domainPreview.textContent = access.previewUrl;
+    dbPreview.textContent = dbModeSelect.value === 'none' ? 'Không tạo DB' : (dbNameInput.value.trim() || '—');
+
+    const text = buildEnvText();
+    const highlightKeys = new Set(['RANDOMKEY', 'SITE_PATH', 'APP_URL', 'DB_DATABASE']);
+    envPreview.replaceChildren(...text.split('\n').map(line => {
+      const span = document.createElement('span');
+      const key = line.split('=')[0];
+      span.className = 'scaffold-env__line' + (highlightKeys.has(key) ? ' scaffold-env__line--highlight' : '');
+      span.textContent = line || ' ';
+      return span;
+    }));
+  }
+
+  function syncScaffoldModes() {
+    const pMode = parentMode.value;
+    parentSelect.hidden = pMode !== 'existing';
+    parentNew.hidden = pMode !== 'new';
+    sqlSampleRow.hidden = dbModeSelect.value !== 'sample';
+    sqlRow.hidden = dbModeSelect.value !== 'sample';
+    const isFolder = sourceTypeSelect.value === 'folder';
+    sourceFolderSelect.hidden = !isFolder;
+    speedModeSelect.hidden = !isFolder;
+    sourceZipSelect.hidden = isFolder;
+    zipPickRow.hidden = isFolder;
+    syncScaffoldPreview();
+  }
+
+  async function refreshEnvTemplate() {
+    if (sourceTypeSelect.value === 'folder' && sourceFolderSelect.value) {
+      const tpl = await request(() => window.api.scaffoldEnvTemplate(sourceFolderSelect.value));
+      if (typeof tpl === 'string') envTemplate = tpl;
+    } else {
+      const tpl = await request(() => window.api.scaffoldEnvTemplate(''));
+      if (typeof tpl === 'string') envTemplate = tpl;
+    }
+    syncScaffoldPreview();
+  }
+
+  parentMode.addEventListener('change', syncScaffoldModes);
+  parentSelect.addEventListener('change', syncScaffoldPreview);
+  parentNew.addEventListener('input', syncScaffoldPreview);
+  accessModeSelect.addEventListener('change', () => { customSitePath = false; syncScaffoldPreview(); });
+  projectInput.addEventListener('input', syncScaffoldPreview);
+  projectInput.addEventListener('blur', () => {
+    const normalized = normProject(projectInput.value);
+    if (normalized) projectInput.value = normalized;
+    syncScaffoldPreview();
+  });
+  dbModeSelect.addEventListener('change', syncScaffoldModes);
+  dbNameInput.addEventListener('input', syncScaffoldPreview);
+  dbHostInput.addEventListener('input', syncScaffoldPreview);
+  dbPortInput.addEventListener('input', syncScaffoldPreview);
+  sitePathInput.addEventListener('input', () => { customSitePath = true; syncScaffoldPreview(); });
+  randomKeyInput.addEventListener('input', syncScaffoldPreview);
+  sourceTypeSelect.addEventListener('change', () => { syncScaffoldModes(); refreshEnvTemplate(); });
+  sourceFolderSelect.addEventListener('change', refreshEnvTemplate);
+
+  dbCustomBtn.addEventListener('click', () => {
+    customDbName = !customDbName;
+    dbNameInput.readOnly = !customDbName;
+    dbCustomBtn.textContent = customDbName ? 'Tự động đặt tên' : 'Tùy chỉnh tên DB';
+    if (!customDbName) syncScaffoldPreview();
+    else dbNameInput.focus();
+  });
+
+  document.querySelector('#scaffold-regen-key').addEventListener('click', () => {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    randomKeyInput.value = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    syncScaffoldPreview();
+  });
+
+  sqlSelect.addEventListener('change', () => {
+    if (sqlSelect.value) sqlPathInput.value = sqlSelect.value;
+  });
+
+  document.querySelector('#scaffold-open-sql-dir').addEventListener('click', () => {
+    request(() => window.api.openPath('sqlSamples'));
+  });
+
+  document.querySelector('#scaffold-pick-sql').addEventListener('click', async () => {
+    const file = await request(() => window.api.pickSql());
+    if (file) {
+      sqlPathInput.value = file;
+      sqlSelect.value = '';
+    }
+  });
+
+  document.querySelector('#scaffold-pick-zip').addEventListener('click', async () => {
+    const file = await request(() => window.api.pickZip());
+    if (!file) return;
+    pickedZipFile = file;
+    zipPickedLabel.textContent = file.split(/[\\/]/).pop();
+  });
+
+  document.querySelector('#scaffold-copy-env').addEventListener('click', () => {
+    navigator.clipboard?.writeText(buildEnvText()).then(() => showToast('Đã sao chép nội dung .env')).catch(() => {});
+  });
+
+  document.querySelector('#open-scaffold-site')?.addEventListener('click', async () => {
+    const info = await request(() => window.api.scaffoldInfo());
+    if (!info) return;
+    scaffoldData = info;
+    customDbName = false;
+    customSitePath = false;
+    pickedZipFile = '';
+    dbNameInput.readOnly = true;
+    dbCustomBtn.textContent = 'Tùy chỉnh tên DB';
+    zipPickedLabel.textContent = 'Mặc định từ danh sách';
+    randomKeyInput.value = info.randomKey || '';
+    dbPortInput.value = info.mysqlPort || 3306;
+    accessModeSelect.value = 'vhost';
+
+    const sqlSamples = info.sources?.sqlSamples || [];
+    const sqlOptions = sqlSamples.map(s => {
+      const opt = document.createElement('option');
+      opt.className = 'field__option';
+      opt.value = s.path;
+      opt.textContent = s.label;
+      return opt;
+    });
+    const customSqlOpt = document.createElement('option');
+    customSqlOpt.className = 'field__option';
+    customSqlOpt.value = '';
+    customSqlOpt.textContent = sqlSamples.length ? '— Chọn file .sql khác bên dưới —' : 'Chưa có file .sql trong data/sql_samples';
+    sqlSelect.replaceChildren(...sqlOptions, customSqlOpt);
+    if (sqlSamples.length) {
+      sqlSelect.value = sqlSamples[0].path;
+      sqlPathInput.value = sqlSamples[0].path;
+    } else {
+      sqlSelect.value = '';
+      sqlPathInput.value = '';
+    }
+
+    const parents = info.parents || [];
+    parentSelect.replaceChildren(...parents.map(p => {
+      const opt = document.createElement('option');
+      opt.className = 'field__option';
+      opt.value = p;
+      opt.textContent = p + (p === info.currentMonth ? ' (tháng hiện tại)' : '');
+      return opt;
+    }));
+    parentNew.value = info.currentMonth || '';
+    if (parents.includes(info.currentMonth)) {
+      parentMode.value = 'existing';
+      parentSelect.value = info.currentMonth;
+    } else {
+      parentMode.value = 'new';
+    }
+
+    const folders = info.sources?.folders || [];
+    sourceFolderSelect.replaceChildren(...folders.map(f => {
+      const opt = document.createElement('option');
+      opt.className = 'field__option';
+      opt.value = f.path;
+      opt.textContent = f.label + (f.hasVendor || f.hasNodeModules ? '' : ' (không có vendor/node_modules)');
+      return opt;
+    }));
+    if (!folders.length) {
+      const opt = document.createElement('option');
+      opt.className = 'field__option';
+      opt.value = '';
+      opt.textContent = 'Chưa có thư mục mẫu trong www';
+      sourceFolderSelect.append(opt);
+    }
+
+    const zips = info.sources?.zips || [];
+    sourceZipSelect.replaceChildren(...zips.map(z => {
+      const opt = document.createElement('option');
+      opt.className = 'field__option';
+      opt.value = z.path;
+      opt.textContent = z.name;
+      return opt;
+    }));
+    if (!zips.length) {
+      const opt = document.createElement('option');
+      opt.className = 'field__option';
+      opt.value = '';
+      opt.textContent = 'Chưa có file .zip trong toolv2';
+      sourceZipSelect.append(opt);
+    }
+
+    sourceTypeSelect.value = folders.length ? 'folder' : 'zip';
+    syncScaffoldModes();
+    await refreshEnvTemplate();
+    scaffoldDialog.showModal();
+    projectInput.focus();
+  });
+
+  document.querySelector('#scaffold-cancel')?.addEventListener('click', () => scaffoldDialog.close());
+  document.querySelector('#scaffold-close-btn')?.addEventListener('click', () => scaffoldDialog.close());
+
+  document.querySelector('#scaffold-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const projectName = normProject(projectInput.value);
+    if (!projectName) { showNotice('Hãy nhập tên dự án hợp lệ.', true); return; }
+    const sourceType = sourceTypeSelect.value;
+    const sourcePath = sourceType === 'folder' ? sourceFolderSelect.value : (pickedZipFile || sourceZipSelect.value);
+    if (!sourcePath) { showNotice('Hãy chọn nguồn mã nguồn hoặc file .zip trước.', true); return; }
+    const parent = activeParent();
+    const dbMode = dbModeSelect.value;
+    const dbName = dbNameInput.value.trim();
+    if (dbMode !== 'none' && !dbName) { showNotice('Hãy nhập tên database.', true); return; }
+    const autoSync = document.querySelector('#scaffold-autosync').checked;
+    const access = computeAccess();
+    const payload = {
+      parent,
+      projectName,
+      sourceType,
+      sourcePath,
+      speedMode: speedModeSelect.value,
+      overwrite: document.querySelector('#scaffold-overwrite').checked,
+      dbMode,
+      dbName,
+      sqlFile: sqlPathInput.value.trim(),
+      envVars: {
+        randomKey: randomKeyInput.value.trim(),
+        sitePath: sitePathInput.value.trim() || access.sitePath,
+        appUrl: access.appUrl,
+        dbHost: dbHostInput.value.trim() || '127.0.0.1',
+        dbPort: Number(dbPortInput.value) || 3306,
+        dbDatabase: dbName
+      }
+    };
+    scaffoldDialog.close();
+    const res = await mutate(() => window.api.scaffoldCreate(payload), 'Đã tạo nhanh dự án ' + projectName + '.');
+    if (res) {
+      if (autoSync) {
+        await mutate(() => window.api.syncHosts(), 'Đã đồng bộ hosts.');
+        const apache = currentState?.services.find(s => s.id === 'apache');
+        if (apache?.state === 'running') await mutate(() => window.api.restart('apache'), 'Đã tải lại Apache.');
+      }
+      if (dbMode !== 'none' && dbName) {
+        const dbInput = document.querySelector('#database-name');
+        if (dbInput) dbInput.value = dbName;
+        await loadDatabases();
+        if (dbMode === 'empty') {
+          showToast('DB "' + dbName + '" đã sẵn sàng trong tab Cơ sở dữ liệu để nạp SQL.');
+        }
       }
     }
   });
