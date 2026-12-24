@@ -498,6 +498,10 @@ function renderSites(data = currentState) {
       const openBtn = button('Mở web ↗', () => request(() => window.api.openUrl((site.https ? 'https://' : 'http://') + site.host + ':' + (site.https ? data.settings.apacheSslPort : data.settings.apachePort))));
       const termBtn = button('Terminal', () => request(() => window.api.openTerminal(site.name), 'Đã mở terminal cho ' + site.name), false, 'quiet');
       const folderBtn = button('Thư mục', () => request(() => window.api.openSite(site.name)), false, 'quiet');
+      const clearCacheBtn = button('Xóa cache', async () => {
+        const res = await invokeData(() => window.api.clearSiteCache(site.name));
+        if (res) showNotice(`Đã dọn ${res.removedFiles} mục trong ${res.clearedDirs} thư mục cache của ${site.name}.`);
+      }, false, 'quiet');
       const pickPathBtn = button('Đổi đường dẫn', async () => {
         const picked = await request(() => window.api.pickFolder());
         if (!picked) return;
@@ -505,7 +509,7 @@ function renderSites(data = currentState) {
       }, false, 'quiet');
       actionsCell.append(toggleBtn);
       if (isEnabled) actionsCell.append(openBtn);
-      actionsCell.append(termBtn, saveBtn, folderBtn, pickPathBtn);
+      actionsCell.append(termBtn, saveBtn, folderBtn, clearCacheBtn, pickPathBtn);
       if (site.pathOverride) {
         const removeBtn = button('Gỡ', () => mutate(() => window.api.removeSite(site.name), 'Đã gỡ ' + site.name + ' khỏi danh sách'), false, 'quiet');
         actionsCell.append(removeBtn);
@@ -675,7 +679,6 @@ function fillSettings() {
   for (const name of ['apachePort', 'apacheSslPort', 'mysqlPort', 'tld', 'databaseServer']) settingsForm.elements[name].value = settings[name];
   for (const name of ['closeToTray', 'startMinimized', 'launchAtLogin', 'httpsAllSites']) settingsForm.elements[name].checked = settings[name];
   if (settingsForm.elements.vipKey) settingsForm.elements.vipKey.value = settings.vipKey || '';
-  if (settingsForm.elements.vipVerifyUrl) settingsForm.elements.vipVerifyUrl.value = settings.vipVerifyUrl || '';
   syncVipUi(Boolean(currentState.vipActive), currentState.vipMode || 'none');
   settingsForm.elements.phpRuntime.replaceChildren(...currentState.services.filter(service => service.kind === 'php').map(service => {
     const option = document.createElement('option');
@@ -1467,8 +1470,7 @@ settingsForm.addEventListener('submit', async event => {
     tld: form.get('tld'), phpRuntime: form.get('phpRuntime'),
     autostart: form.getAll('autostart'),
     closeToTray: form.get('closeToTray') === 'on', startMinimized: form.get('startMinimized') === 'on', launchAtLogin: form.get('launchAtLogin') === 'on', httpsAllSites: form.get('httpsAllSites') === 'on',
-    vipKey: String(form.get('vipKey') || '').trim(),
-    vipVerifyUrl: String(form.get('vipVerifyUrl') || '').trim()
+    vipKey: String(form.get('vipKey') || '').trim()
   }), 'Đã lưu cài đặt.');
   if (data) fillSettings();
 });
@@ -1841,7 +1843,7 @@ function renderMlResult(result) {
       for (const c of entry.columns) {
         const tag = document.createElement('span');
         tag.className = 'exec-log__col-tag' + (c.created ? ' exec-log__col-tag--created' : '');
-        tag.textContent = `${c.targetCol} (${c.created ? 'tạo mới' : 'đã có'}, +${c.rowsUpdated} dòng)`;
+        tag.textContent = `${c.targetCol} (${c.created ? 'tạo mới' : 'đã có'})`;
         colsWrap.append(tag);
       }
       box.append(colsWrap);
@@ -1852,6 +1854,22 @@ function renderMlResult(result) {
 }
 
 async function initMultilangView() {
+  const siteSelect = document.querySelector('#ml-site-select');
+  if (siteSelect && currentState?.sites) {
+    const prev = siteSelect.value;
+    const opts = [
+      Object.assign(document.createElement('option'), { className: 'field__option', value: '', textContent: '-- Không cập nhật file config/app.php --' }),
+      ...currentState.sites.map(s => Object.assign(document.createElement('option'), {
+        className: 'field__option',
+        value: s.directory,
+        textContent: `${s.name} (${s.type || 'php'})`
+      }))
+    ];
+    siteSelect.replaceChildren(...opts);
+    if (prev && currentState.sites.some(s => s.directory === prev)) {
+      siteSelect.value = prev;
+    }
+  }
   const portInput = document.querySelector('#ml-port');
   if (!mlState.initialized) {
     mlState.initialized = true;
@@ -1962,7 +1980,7 @@ document.querySelector('#ml-execute').addEventListener('click', () => {
   if (!mlState.selectedTables.size) { setMlNotice('Vui lòng chọn ít nhất một bảng.', true); return; }
 
   document.querySelector('#ml-confirm-desc').textContent =
-    `Sẽ thực thi ALTER TABLE (nếu thiếu cột) và sao chép dữ liệu từ "${src}" sang "${tgt}" trên ${mlState.selectedTables.size} bảng của CSDL "${db}". Tiếp tục?`;
+    `Sẽ thực thi ALTER TABLE (thêm cột mới nếu thiếu, không sao chép dữ liệu) từ "${src}" sang "${tgt}" trên ${mlState.selectedTables.size} bảng của CSDL "${db}". Tiếp tục?`;
   mlConfirmDialog.showModal();
 });
 document.querySelector('#ml-confirm-cancel').addEventListener('click', () => mlConfirmDialog.close());
@@ -1980,9 +1998,18 @@ document.querySelector('#ml-confirm-form').addEventListener('submit', async even
   try {
     const res = await invokeData(() => window.api.multilangExecute(payload));
     if (res) {
-      setMlNotice(`Hoàn tất: đã tạo ${res.columnsCreated} cột mới và sao chép ${res.rowsUpdated} bản ghi.`, false);
+      let cfgNote = '';
+      const siteDir = document.querySelector('#ml-site-select')?.value || '';
+      if (siteDir) {
+        try {
+          const cfgRes = await window.api.multilangSyncConfig({ directory: siteDir, targetLang: payload.targetLang });
+          if (cfgRes?.updated) cfgNote = ` · Đã thêm '${payload.targetLang}' vào config/app.php`;
+          else if (cfgRes?.alreadyExists) cfgNote = ` · config/app.php đã có '${payload.targetLang}'`;
+        } catch {}
+      }
+      setMlNotice(`Hoàn tất: đã tạo ${res.columnsCreated} cột mới${res.rowsUpdated ? `, nhân bản ${res.rowsUpdated} dòng` : ''}${cfgNote}.`, false);
       renderMlResult(res);
-      showNotice(`Đa ngôn ngữ hoàn tất: +${res.columnsCreated} cột, ${res.rowsUpdated} bản ghi.`);
+      showNotice(`Đa ngôn ngữ hoàn tất: +${res.columnsCreated} cột mới.`);
     }
   } catch (error) {
     setMlNotice(error.message, true);
@@ -2764,6 +2791,7 @@ document.querySelector('#deploy-preview-btn').addEventListener('click', async ()
       profileId,
       options: {
         includeVendor: document.querySelector('#deploy-include-vendor').checked,
+        skipThumbsCache: document.querySelector('#deploy-skip-thumbs').checked,
         incremental: document.querySelector('#deploy-incremental').checked,
         autoConfigEnv: document.querySelector('#deploy-auto-env').checked,
         excludePatterns: document.querySelector('#deploy-excludes').value
@@ -2946,6 +2974,8 @@ document.querySelector('#deploy-run-btn').addEventListener('click', async () => 
         uploadSql: true,
         autoConfigEnv: document.querySelector('#deploy-auto-env').checked,
         includeVendor: document.querySelector('#deploy-include-vendor').checked,
+        skipThumbsCache: document.querySelector('#deploy-skip-thumbs').checked,
+        clearRemoteCache: document.querySelector('#deploy-clear-cache').checked,
         incremental: document.querySelector('#deploy-incremental').checked,
         zipDeploy: document.querySelector('#deploy-zip-mode').checked,
         excludePatterns: document.querySelector('#deploy-excludes').value,

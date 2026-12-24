@@ -209,6 +209,7 @@ function isExcludedPath(relativePosix, matchers) {
 
 function collectUploadFiles(projectDir, options = {}) {
   const includeVendor = Boolean(options.includeVendor);
+  const skipThumbsCache = Boolean(options.skipThumbsCache);
   const patterns = parseExcludePatterns(options.excludePatterns);
   const matchers = compileExcludeMatchers(patterns);
   const files = [];
@@ -219,6 +220,7 @@ function collectUploadFiles(projectDir, options = {}) {
     for (const entry of entries) {
       if (DEFAULT_EXCLUDES.has(entry.name)) continue;
       if (!includeVendor && entry.name === 'vendor' && relPrefix === '') continue;
+      if (skipThumbsCache && ['thumbs', 'caches', 'cache'].includes(entry.name) && relPrefix === '') continue;
       const full = path.join(dir, entry.name);
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
       if (isExcludedPath(rel, matchers)) continue;
@@ -288,6 +290,7 @@ function filterIncrementalFiles(files, manifest, { incremental = false, autoConf
 function previewDeploy({ projectDir, profileId = '', manifestsDir = '', options = {} }) {
   const { files, totalBytes } = collectUploadFiles(projectDir, {
     includeVendor: options.includeVendor,
+    skipThumbsCache: options.skipThumbsCache,
     excludePatterns: options.excludePatterns
   });
   const mFile = manifestsDir ? manifestFilePath(manifestsDir, profileId, projectDir) : '';
@@ -1006,6 +1009,54 @@ async function withRetry(fn, retries = 2, signal = null) {
   throw lastError;
 }
 
+function buildRemoteClearCachePhp(token) {
+  const safeToken = String(token).replace(/'/g, '');
+  return [
+    '<?php',
+    "header('Content-Type: application/json; charset=utf-8');",
+    `$expectedToken = '${safeToken}';`,
+    "if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); echo json_encode(['ok' => false, 'error' => 'Method not allowed']); exit; }",
+    "$provided = $_SERVER['HTTP_X_MYSTACK_TOKEN'] ?? ($_POST['token'] ?? '');",
+    "if (!is_string($provided) || !hash_equals($expectedToken, $provided)) { http_response_code(403); echo json_encode(['ok' => false, 'error' => 'Forbidden']); exit; }",
+    '$removed = 0;',
+    '$rmTree = function ($dir) use (&$rmTree, &$removed) {',
+    '  if (!is_dir($dir)) return;',
+    '  foreach (@scandir($dir) ?: [] as $item) {',
+    "    if ($item === '.' || $item === '..' || $item === '.htaccess' || $item === '.gitkeep' || $item === 'index.html') continue;",
+    '    $p = $dir . DIRECTORY_SEPARATOR . $item;',
+    '    if (is_dir($p)) { $rmTree($p); @rmdir($p); $removed++; } else { @unlink($p); $removed++; }',
+    '  }',
+    '};',
+    "foreach (['thumbs', 'caches', 'cache'] as $d) { $rmTree(__DIR__ . DIRECTORY_SEPARATOR . $d); }",
+    'echo json_encode(["ok" => true, "removed" => $removed]);',
+    '@unlink(__FILE__);'
+  ].join('\n');
+}
+
+async function clearRemoteCacheViaBridge({ client, remoteBase, demoUrl, signal }) {
+  const cleanUrl = String(demoUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(cleanUrl)) return { skipped: true };
+  const id = crypto.randomBytes(8).toString('hex');
+  const token = crypto.randomBytes(24).toString('hex');
+  const phpName = `_mystack_clrcache_${id}.php`;
+  const remotePhp = path.posix.join(remoteBase, phpName);
+  try {
+    await client.uploadBuffer(Buffer.from(buildRemoteClearCachePhp(token), 'utf8'), remotePhp);
+    const res = await fetch(`${cleanUrl}/${phpName}`, {
+      method: 'POST',
+      headers: { 'X-MyStack-Token': token, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }),
+      signal
+    });
+    const parsed = await res.json().catch(() => null);
+    return { skipped: false, removed: Number(parsed?.removed) || 0 };
+  } catch {
+    return { skipped: true };
+  } finally {
+    try { await client.deleteFile(remotePhp); } catch {}
+  }
+}
+
 function buildRemoteUnzipPhp(token, zipFilename) {
   const safeToken = String(token).replace(/'/g, '');
   const safeZip = String(zipFilename).replace(/'/g, '');
@@ -1167,6 +1218,7 @@ async function deployProject({
   onProgress?.({ stage: 'scan', message: 'Đang quét danh sách tệp dự án…', percent: 10 });
   const { files: allFiles, totalBytes } = collectUploadFiles(projectDir, {
     includeVendor: options.includeVendor,
+    skipThumbsCache: options.skipThumbsCache,
     excludePatterns: options.excludePatterns
   });
 
@@ -1305,6 +1357,12 @@ async function deployProject({
       uploadedFiles += 1;
     }
 
+    let cacheClearResult = null;
+    if (options.clearRemoteCache && ftpConfig.demoUrl) {
+      onProgress?.({ stage: 'clear_cache', message: 'Đang xóa cache & thumbs trên Host…', percent: 98 });
+      cacheClearResult = await clearRemoteCacheViaBridge({ client, remoteBase, demoUrl: ftpConfig.demoUrl, signal });
+    }
+
     onProgress?.({ stage: 'done', message: 'Hoàn tất đẩy dự án & dữ liệu lên Host Demo!', percent: 100 });
     return {
       uploadedFiles,
@@ -1316,6 +1374,7 @@ async function deployProject({
       exportedSqlFile,
       remoteSqlPath,
       dbImportResult,
+      cacheClearResult,
       demoUrl: ftpConfig.demoUrl || '',
       durationMs: Date.now() - startedAt
     };
@@ -1419,6 +1478,7 @@ module.exports = {
   sanitizeSqlFileStream,
   buildRemoteImporterPhp,
   buildRemoteCheckDbPhp,
+  buildRemoteClearCachePhp,
   buildRemoteUnzipPhp,
   checkRemoteDatabase,
   resolveImportMethod,

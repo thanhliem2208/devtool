@@ -476,14 +476,10 @@
             <div class="inline-create">
               <label class="form-field" for="vip-key">
                 <span class="form-field__label">Key VIP</span>
-                <input class="field" id="vip-key" name="vipKey" type="password" maxlength="128" autocomplete="off" placeholder="Nhập Key VIP…">
+                <input class="field" id="vip-key" name="vipKey" type="password" maxlength="128" autocomplete="off" placeholder="MYSTACK-...">
               </label>
               <span class="status status--stopped" id="vip-status-badge">Chưa kích hoạt</span>
             </div>
-            <label class="form-field" for="vip-verify-url">
-              <span class="form-field__label">License API URL (tùy chọn)</span>
-              <input class="field" id="vip-verify-url" name="vipVerifyUrl" type="url" maxlength="512" placeholder="https://license.domain.com/api/verify">
-            </label>
           </div>
 
           <footer class="panel__footer">
@@ -574,6 +570,12 @@
                 <button class="button button--primary" id="ml-scan-btn" type="button">Quét bảng CSDL này</button>
               </div>
             </div>
+            <label class="form-field" for="ml-site-select">
+              <span class="form-field__label">Đồng bộ config/app.php (tùy chọn)</span>
+              <select class="field" id="ml-site-select">
+                <option class="field__option" value="">-- Không cập nhật file config/app.php --</option>
+              </select>
+            </label>
           </div>
         </section>
 
@@ -826,6 +828,14 @@
                   <label class="check-item" for="deploy-zip-mode">
                     <input class="check-item__input" id="deploy-zip-mode" type="checkbox">
                     <span class="check-item__label">Nén ZIP</span>
+                  </label>
+                  <label class="check-item" for="deploy-skip-thumbs">
+                    <input class="check-item__input" id="deploy-skip-thumbs" type="checkbox" checked>
+                    <span class="check-item__label">Bỏ qua thumbs/ &amp; caches/</span>
+                  </label>
+                  <label class="check-item" for="deploy-clear-cache">
+                    <input class="check-item__input" id="deploy-clear-cache" type="checkbox" checked>
+                    <span class="check-item__label">Xóa cache Host sau deploy</span>
                   </label>
                 </div>
                 <div class="deploy-grid-2">

@@ -3,6 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const VIP_OFFLINE_SECRET = 'mystack-internal-vip-2026-secret';
+const VIP_ONLINE_VERIFY_URL = '';
 
 const defaults = {
   apachePort: 80,
@@ -160,6 +161,8 @@ function save(file, value) {
 }
 
 module.exports = {
+  VIP_OFFLINE_SECRET,
+  VIP_ONLINE_VERIFY_URL,
   defaults,
   validate,
   load,

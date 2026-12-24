@@ -431,18 +431,12 @@ async function executeMultiLanguage({ clientExe, conn: rawConn, database, source
         created = true;
       }
 
-      const updateSql = `UPDATE \`${tableName}\` SET \`${targetCol}\` = \`${sourceCol}\` WHERE (\`${targetCol}\` IS NULL OR \`${targetCol}\` = '') AND \`${sourceCol}\` IS NOT NULL AND \`${sourceCol}\` != ''; SELECT ROW_COUNT();`;
-      const updateOut = await runSql(clientExe, conn, updateSql, validDb);
-      const lastLine = updateOut.trim().split(/\r?\n/).pop();
-      const affected = Number.parseInt(lastLine, 10) || 0;
-      rowsUpdated += affected;
-
       colResults.push({
         sourceCol,
         targetCol,
         type: col.type,
         created,
-        rowsUpdated: affected
+        rowsUpdated: 0
       });
     }
 
@@ -464,6 +458,48 @@ async function executeMultiLanguage({ clientExe, conn: rawConn, database, source
   };
 }
 
+function syncConfigAppLangs(projectDir, targetLang, langLabel = '') {
+  const tgt = validateLangKey(targetLang, 'Mã ngôn ngữ đích');
+  const appConfigPath = path.join(projectDir, 'config', 'app.php');
+  if (!fs.existsSync(appConfigPath)) {
+    return { updated: false, reason: 'Không tìm thấy config/app.php trong thư mục site.' };
+  }
+  const content = fs.readFileSync(appConfigPath, 'utf8');
+  const langsRegex = /(['"]langs['"]\s*=>\s*\[)([\s\S]*?)(\])/;
+  const match = content.match(langsRegex);
+  if (!match) {
+    return { updated: false, reason: 'Không tìm thấy mảng langs trong config/app.php.' };
+  }
+  const body = match[2];
+  const activeLines = body.split(/\r?\n/).filter(line => !/^\s*(?:\/\/|#|\*)/.test(line));
+  const keyExists = activeLines.some(line => new RegExp(`['"]${tgt}['"]\\s*=>`).test(line));
+  if (keyExists) {
+    return { updated: false, alreadyExists: true, path: appConfigPath };
+  }
+  const labelMap = {
+    vi: 'Tiếng Việt',
+    en: 'English',
+    cn: '中文',
+    ja: '日本語',
+    ko: '한국어',
+    th: 'ภาษาไทย',
+    fr: 'Français',
+    de: 'Deutsch',
+    es: 'Español'
+  };
+  const label = (langLabel || labelMap[tgt] || tgt.toUpperCase()).replace(/'/g, "\\'");
+  const indentMatch = body.match(/\n([ \t]+)['"][a-z0-9_]+['"]\s*=>/i);
+  const indent = indentMatch ? indentMatch[1] : '        ';
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const trimmedBody = body.replace(/[ \t]+$/, '');
+  const needsComma = trimmedBody.trim().length > 0 && !trimmedBody.trimEnd().endsWith(',') && !trimmedBody.trimEnd().endsWith('[');
+  const nextBody = (needsComma ? trimmedBody.replace(/(\s*)$/, ',$1') : trimmedBody) +
+    `${trimmedBody.endsWith('\n') ? '' : eol}${indent}'${tgt}' => '${label}',${eol}`;
+  const updatedContent = content.replace(langsRegex, `$1${nextBody}$3`);
+  fs.writeFileSync(appConfigPath, updatedContent, 'utf8');
+  return { updated: true, path: appConfigPath, lang: tgt, label };
+}
+
 module.exports = {
   STANDARD_PREFIXES,
   ROW_CLONE_COLUMNS,
@@ -477,5 +513,6 @@ module.exports = {
   detectTableLanguageColumns,
   parseSqlSchema,
   scanLanguageFields,
-  executeMultiLanguage
+  executeMultiLanguage,
+  syncConfigAppLangs
 };

@@ -15,6 +15,7 @@ app.commandLine.appendSwitch('no-first-run');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=128');
 const { createPaths } = require('./core/paths');
 const {
+  VIP_ONLINE_VERIFY_URL,
   load: loadSettings,
   save: saveSettings,
   validate: validateSettings,
@@ -434,25 +435,25 @@ function registerIpc() {
     const next = { ...settings, ...value };
     validateSettings(next);
 
-    const vipOnlyChange = Object.keys(next).every(k => ['vipKey', 'vipVerifyUrl'].includes(k) || JSON.stringify(next[k]) === JSON.stringify(settings[k]));
+    const vipOnlyChange = Object.keys(next).every(k => ['vipKey'].includes(k) || JSON.stringify(next[k]) === JSON.stringify(settings[k]));
     if (!vipOnlyChange && manager.children.size) {
       throw new Error('Dừng dịch vụ trước khi đổi cài đặt.');
     }
 
     const trimmedKey = String(next.vipKey || '').trim();
-    const trimmedUrl = String(next.vipVerifyUrl || '').trim();
+    const onlineUrl = String(next.vipVerifyUrl || VIP_ONLINE_VERIFY_URL || '').trim();
     if (!trimmedKey) {
       vipCache = null;
       fs.rmSync(vipCacheFile, { force: true });
     } else if (isValidOfflineVipKey(trimmedKey)) {
       vipCache = null;
       fs.rmSync(vipCacheFile, { force: true });
-    } else if (trimmedUrl) {
-      vipCache = await verifyOnlineVipKey(trimmedKey, trimmedUrl, vipCacheFile);
+    } else if (onlineUrl) {
+      vipCache = await verifyOnlineVipKey(trimmedKey, onlineUrl, vipCacheFile);
     } else {
       vipCache = null;
       fs.rmSync(vipCacheFile, { force: true });
-      throw new Error('Key VIP không hợp lệ (nếu dùng key online, hãy nhập thêm License API URL).');
+      throw new Error('Key VIP không hợp lệ.');
     }
 
     if (!vipOnlyChange) {
@@ -528,6 +529,11 @@ function registerIpc() {
     }
     return result;
   })));
+  ipcMain.handle('sites:clearCache', respond(name => {
+    const site = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(item => item.name === name);
+    if (!site) throw new Error('Không tìm thấy site.');
+    return sites.clearSiteCache(site.directory);
+  }));
   ipcMain.handle('dialog:pickSql', respond(async () => {
     const result = await dialog.showOpenDialog(windowInstance, { defaultPath: paths.www, properties: ['openFile'], filters: [{ name: 'SQL file', extensions: ['sql'] }] });
     return result.canceled ? null : result.filePaths[0];
@@ -750,6 +756,11 @@ function registerIpc() {
       execRes.message = `${decision.preface}\n\n${execRes.message}`;
     }
     return execRes;
+  }));
+  ipcMain.handle('multilang:syncConfig', respond(value => {
+    const req = isRecord(value) ? value : {};
+    if (!req.directory) return { updated: false, reason: 'Chưa chọn site.' };
+    return getMultilang().syncConfigAppLangs(path.resolve(req.directory), req.targetLang || '', req.label || '');
   }));
   const vipCacheFile = path.join(paths.data, 'vip-license.json');
   const requireVip = () => {

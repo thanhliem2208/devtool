@@ -483,7 +483,7 @@ function createAssistantExecutor(deps) {
           type: 'confirm',
           tool: 'multilang_execute',
           args,
-          message: `Xác nhận chạy ALTER TABLE & sao chép dữ liệu từ "${args.sourceLang || 'vi'}" sang "${args.targetLang}" trên CSDL **${args.database}**?`
+          message: `Xác nhận chạy ALTER TABLE (tạo cột mới, không sao chép dữ liệu) từ "${args.sourceLang || 'vi'}" sang "${args.targetLang}" trên CSDL **${args.database}**?`
         };
       }
       const ml = getMultilang();
@@ -509,7 +509,7 @@ function createAssistantExecutor(deps) {
       return {
         type: 'result',
         tool: 'multilang_execute',
-        message: `Hoàn tất đa ngôn ngữ trên **${res.database}** (${res.sourceLang} ➔ ${res.targetLang}): đã tạo ${res.columnsCreated} cột mới và sao chép ${res.rowsUpdated} bản ghi.`
+        message: `Hoàn tất đa ngôn ngữ trên **${res.database}** (${res.sourceLang} ➔ ${res.targetLang}): đã tạo ${res.columnsCreated} cột mới${res.rowsUpdated ? ` và nhân bản ${res.rowsUpdated} dòng` : ''}.`
       };
     },
 

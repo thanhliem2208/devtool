@@ -47,14 +47,54 @@ function formatStoredPath(www, directory) {
   return directory;
 }
 
+function isNasaniProject(directory) {
+  if (fs.existsSync(path.join(directory, 'config', 'type-photo.php'))) return true;
+  const appCfg = path.join(directory, 'config', 'app.php');
+  if (fs.existsSync(appCfg)) {
+    try {
+      const content = fs.readFileSync(appCfg, 'utf8');
+      if (/NASANICORE|nasani/i.test(content)) return true;
+    } catch {}
+  }
+  return false;
+}
+
 function buildSite(name, directory, tld = 'test') {
   const docroot = fs.existsSync(path.join(directory, 'public', 'index.php')) ? path.join(directory, 'public') : directory;
-  const type = fs.existsSync(path.join(directory, 'artisan'))
-    ? 'laravel'
-    : fs.existsSync(path.join(directory, 'wp-config.php')) || fs.existsSync(path.join(directory, 'wp-load.php'))
-      ? 'wordpress'
-      : 'php';
+  const type = isNasaniProject(directory)
+    ? 'nasani'
+    : fs.existsSync(path.join(directory, 'artisan'))
+      ? 'laravel'
+      : fs.existsSync(path.join(directory, 'wp-config.php')) || fs.existsSync(path.join(directory, 'wp-load.php'))
+        ? 'wordpress'
+        : 'php';
   return { name, host: `${name}.${tld}`, directory, docroot, type };
+}
+
+function clearSiteCache(directory) {
+  if (!directory || !fs.existsSync(directory)) {
+    throw new Error('Không tìm thấy thư mục site.');
+  }
+  const cacheDirs = ['thumbs', 'caches', 'cache', path.join('storage', 'framework', 'views')];
+  let clearedDirs = 0;
+  let removedFiles = 0;
+  for (const rel of cacheDirs) {
+    const full = path.join(directory, rel);
+    if (!fs.existsSync(full) || !fs.statSync(full).isDirectory()) continue;
+    clearedDirs += 1;
+    for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+      if (entry.name === '.gitkeep' || entry.name === '.htaccess' || entry.name === 'index.html') continue;
+      const itemPath = path.join(full, entry.name);
+      if (entry.isDirectory()) {
+        fs.rmSync(itemPath, { recursive: true, force: true });
+        removedFiles += 1;
+      } else {
+        fs.rmSync(itemPath, { force: true });
+        removedFiles += 1;
+      }
+    }
+  }
+  return { clearedDirs, removedFiles };
 }
 
 function resolveDocroot(directory, value) {
@@ -196,4 +236,4 @@ function create(www, value) {
   return { name, directory };
 }
 
-module.exports = { validName, normalizeSiteName, resolveSiteDirectory, formatStoredPath, scanSites, load, applyHttps, save, set, remove, create, resolveDocroot };
+module.exports = { validName, normalizeSiteName, resolveSiteDirectory, formatStoredPath, scanSites, load, applyHttps, save, set, remove, create, resolveDocroot, clearSiteCache };
