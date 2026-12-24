@@ -1,18 +1,60 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { FtpClient } = require('./ftp');
 const { backupFilename } = require('./database');
 
 const DEFAULT_EXCLUDES = new Set(['.git', '.svn', '.hg', '.idea', '.vscode', 'node_modules', '.DS_Store', 'Thumbs.db']);
 
+function getSafeStorage() {
+  try {
+    const electron = require('electron');
+    if (electron?.safeStorage?.isEncryptionAvailable?.()) {
+      return electron.safeStorage;
+    }
+  } catch {}
+  return null;
+}
+
+function encryptSecret(value) {
+  const plain = String(value ?? '');
+  if (!plain) return '';
+  if (plain.startsWith('enc:')) return plain;
+  const ss = getSafeStorage();
+  if (!ss) return plain;
+  try {
+    return `enc:${ss.encryptString(plain).toString('base64')}`;
+  } catch {
+    return plain;
+  }
+}
+
+function decryptSecret(value) {
+  const raw = String(value ?? '');
+  if (!raw) return '';
+  if (!raw.startsWith('enc:')) return raw;
+  const ss = getSafeStorage();
+  if (!ss) return '';
+  try {
+    return ss.decryptString(Buffer.from(raw.slice(4), 'base64'));
+  } catch {
+    return '';
+  }
+}
+
 function loadProfiles(file) {
   if (!file || !fs.existsSync(file)) return [];
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return Array.isArray(data) ? data : [];
+    if (!Array.isArray(data)) return [];
+    return data.map(item => ({
+      ...item,
+      password: decryptSecret(item.password),
+      remoteDbPass: decryptSecret(item.remoteDbPass)
+    }));
   } catch {
     return [];
   }
@@ -20,7 +62,12 @@ function loadProfiles(file) {
 
 function saveProfiles(file, list) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(list, null, 2)}\n`, 'utf8');
+  const encoded = (Array.isArray(list) ? list : []).map(item => ({
+    ...item,
+    password: encryptSecret(item.password),
+    remoteDbPass: encryptSecret(item.remoteDbPass)
+  }));
+  fs.writeFileSync(file, `${JSON.stringify(encoded, null, 2)}\n`, 'utf8');
   return list;
 }
 
@@ -133,8 +180,37 @@ function transformEnvContent(rawText, overrides = {}) {
   return lines.join('\n');
 }
 
+function parseExcludePatterns(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : String(raw || '').split(/[\r\n,;]+/);
+  return list
+    .map(item => String(item || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''))
+    .filter(Boolean);
+}
+
+function compileExcludeMatchers(patterns = []) {
+  return patterns.map(pat => {
+    const escaped = pat
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*\*/g, '.*')
+      .replace(/\*/g, '[^/]*');
+    if (pat.includes('/')) {
+      return new RegExp(`^${escaped}(?:/.*)?$`, 'i');
+    }
+    return new RegExp(`(?:^|/)${escaped}(?:/.*)?$`, 'i');
+  });
+}
+
+function isExcludedPath(relativePosix, matchers) {
+  if (!matchers.length) return false;
+  return matchers.some(rx => rx.test(relativePosix));
+}
+
 function collectUploadFiles(projectDir, options = {}) {
   const includeVendor = Boolean(options.includeVendor);
+  const patterns = parseExcludePatterns(options.excludePatterns);
+  const matchers = compileExcludeMatchers(patterns);
   const files = [];
   let totalBytes = 0;
 
@@ -145,13 +221,14 @@ function collectUploadFiles(projectDir, options = {}) {
       if (!includeVendor && entry.name === 'vendor' && relPrefix === '') continue;
       const full = path.join(dir, entry.name);
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (isExcludedPath(rel, matchers)) continue;
       if (entry.isDirectory()) {
         walk(full, rel);
       } else if (entry.isFile()) {
         if (rel.startsWith('storage/logs/') && entry.name.endsWith('.log')) continue;
-        const size = fs.statSync(full).size;
-        totalBytes += size;
-        files.push({ localPath: full, relativePosix: rel, size });
+        const stat = fs.statSync(full);
+        totalBytes += stat.size;
+        files.push({ localPath: full, relativePosix: rel, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) });
       }
     }
   }
@@ -159,6 +236,76 @@ function collectUploadFiles(projectDir, options = {}) {
   if (!fs.existsSync(projectDir)) throw new Error('Không tìm thấy thư mục dự án.');
   walk(projectDir, '');
   return { files, totalBytes };
+}
+
+function manifestFilePath(manifestsDir, profileId, projectDir) {
+  const key = `${profileId || 'default'}::${path.resolve(projectDir).toLowerCase()}`;
+  const hash = crypto.createHash('sha1').update(key).digest('hex').slice(0, 16);
+  return path.join(manifestsDir, `${hash}.json`);
+}
+
+function loadManifest(file) {
+  if (!file || !fs.existsSync(file)) return {};
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveManifest(file, entries) {
+  if (!file) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(entries, null, 2)}\n`, 'utf8');
+}
+
+function filterIncrementalFiles(files, manifest, { incremental = false, autoConfigEnv = false } = {}) {
+  if (!incremental) {
+    return { toUpload: files, skipped: [], hasManifest: Object.keys(manifest).length > 0 };
+  }
+  const hasManifest = Object.keys(manifest).length > 0;
+  if (!hasManifest) {
+    return { toUpload: files, skipped: [], hasManifest: false };
+  }
+  const toUpload = [];
+  const skipped = [];
+  for (const file of files) {
+    if (autoConfigEnv && file.relativePosix === '.env') {
+      toUpload.push(file);
+      continue;
+    }
+    const prev = manifest[file.relativePosix];
+    if (prev && prev.size === file.size && prev.mtimeMs === file.mtimeMs) {
+      skipped.push(file);
+    } else {
+      toUpload.push(file);
+    }
+  }
+  return { toUpload, skipped, hasManifest: true };
+}
+
+function previewDeploy({ projectDir, profileId = '', manifestsDir = '', options = {} }) {
+  const { files, totalBytes } = collectUploadFiles(projectDir, {
+    includeVendor: options.includeVendor,
+    excludePatterns: options.excludePatterns
+  });
+  const mFile = manifestsDir ? manifestFilePath(manifestsDir, profileId, projectDir) : '';
+  const manifest = mFile ? loadManifest(mFile) : {};
+  const { toUpload, skipped, hasManifest } = filterIncrementalFiles(files, manifest, {
+    incremental: Boolean(options.incremental),
+    autoConfigEnv: Boolean(options.autoConfigEnv)
+  });
+  const uploadBytes = toUpload.reduce((sum, f) => sum + f.size, 0);
+  return {
+    totalFiles: files.length,
+    totalBytes,
+    uploadFiles: toUpload.length,
+    uploadBytes,
+    skippedFiles: skipped.length,
+    hasManifest,
+    sampleFiles: toUpload.slice(0, 20).map(f => f.relativePosix)
+  };
 }
 
 async function testFtpConnection(ftpConfig) {
@@ -169,6 +316,139 @@ async function testFtpConnection(ftpConfig) {
       await client.ensureDir(ftpConfig.remotePath);
     }
     return { ok: true, message: `Kết nối FTP thành công tới ${ftpConfig.host}:${ftpConfig.port || 21}` };
+  } finally {
+    await client.close();
+  }
+}
+
+function normalizeRemotePosix(remotePath, fallback = '/') {
+  const raw = String(remotePath || fallback).replace(/\\/g, '/').trim();
+  const normalized = path.posix.normalize('/' + raw).replace(/\/+$/, '');
+  return normalized || '/';
+}
+
+function validateRemoteEntryName(name) {
+  const trimmed = String(name || '').trim();
+  if (!trimmed || trimmed === '.' || trimmed === '..' || /[\\/\0\r\n]/.test(trimmed)) {
+    throw new Error('Tên tệp/thư mục không hợp lệ.');
+  }
+  return trimmed;
+}
+
+async function listRemoteDirectory(ftpConfig, remoteDir = '/') {
+  const client = new FtpClient(ftpConfig);
+  try {
+    await client.connect();
+    const target = normalizeRemotePosix(remoteDir, '/');
+    return await client.listDir(target);
+  } finally {
+    await client.close();
+  }
+}
+
+async function scanRemoteDomains(ftpConfig) {
+  const client = new FtpClient(ftpConfig);
+  try {
+    await client.connect();
+    const targets = [];
+    const seen = new Set();
+    const addTarget = (label, remotePath, kind = 'folder', suggestedUrl = '') => {
+      const cleanPath = normalizeRemotePosix(remotePath, '/');
+      if (seen.has(cleanPath)) return;
+      seen.add(cleanPath);
+      targets.push({ label, path: cleanPath, kind, suggestedUrl });
+    };
+
+    try {
+      const domainsListing = await client.listDir('/domains');
+      for (const entry of domainsListing.entries) {
+        if (!entry.isDirectory) continue;
+        const domainPath = `/domains/${entry.name}`;
+        let webRoot = domainPath;
+        try {
+          const sub = await client.listDir(domainPath);
+          if (sub.entries.some(e => e.isDirectory && e.name === 'public_html')) {
+            webRoot = `${domainPath}/public_html`;
+          } else if (sub.entries.some(e => e.isDirectory && e.name === 'httpdocs')) {
+            webRoot = `${domainPath}/httpdocs`;
+          }
+        } catch {}
+        addTarget(entry.name, webRoot, 'domain', `https://${entry.name}`);
+      }
+    } catch {}
+
+    try {
+      const pubListing = await client.listDir('/public_html');
+      addTarget('/public_html (Chính)', '/public_html', 'public_html', '');
+      for (const entry of pubListing.entries) {
+        if (!entry.isDirectory) continue;
+        const isDomainLike = /\.[a-z]{2,}$/i.test(entry.name);
+        addTarget(
+          `public_html/${entry.name}`,
+          `/public_html/${entry.name}`,
+          isDomainLike ? 'domain' : 'subfolder',
+          isDomainLike ? `https://${entry.name}` : ''
+        );
+      }
+    } catch {}
+
+    try {
+      const rootListing = await client.listDir('/');
+      for (const entry of rootListing.entries) {
+        if (!entry.isDirectory) continue;
+        if (entry.name === 'public_html' || entry.name === 'domains') continue;
+        if (['httpdocs', 'htdocs', 'www'].includes(entry.name.toLowerCase())) {
+          addTarget(`/${entry.name}`, `/${entry.name}`, 'public_html', '');
+        } else if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(entry.name)) {
+          addTarget(entry.name, `/${entry.name}`, 'domain', `https://${entry.name}`);
+        }
+      }
+    } catch {}
+
+    return targets;
+  } finally {
+    await client.close();
+  }
+}
+
+async function createRemoteFolder(ftpConfig, parentDir, folderName) {
+  const validName = validateRemoteEntryName(folderName);
+  const target = path.posix.join(normalizeRemotePosix(parentDir, '/'), validName);
+  const client = new FtpClient(ftpConfig);
+  try {
+    await client.connect();
+    await client.ensureDir(target);
+    return { ok: true, path: target };
+  } finally {
+    await client.close();
+  }
+}
+
+async function createRemoteFile(ftpConfig, parentDir, fileName, content = '') {
+  const validName = validateRemoteEntryName(fileName);
+  const target = path.posix.join(normalizeRemotePosix(parentDir, '/'), validName);
+  const client = new FtpClient(ftpConfig);
+  try {
+    await client.connect();
+    await client.uploadBuffer(Buffer.from(String(content ?? ''), 'utf8'), target);
+    return { ok: true, path: target };
+  } finally {
+    await client.close();
+  }
+}
+
+async function deleteRemoteEntry(ftpConfig, remotePath, isDirectory = false) {
+  const target = normalizeRemotePosix(remotePath, '/');
+  if (target === '/') throw new Error('Không thể xóa thư mục gốc /.');
+  const client = new FtpClient(ftpConfig);
+  try {
+    await client.connect();
+    if (isDirectory) {
+      await client.deleteDir(target);
+    } else {
+      await client.deleteFile(target);
+    }
+    return { ok: true, path: target };
   } finally {
     await client.close();
   }
@@ -226,6 +506,136 @@ async function sanitizeSqlFileStream(sourcePath, destinationPath) {
     throw error;
   }
   return destinationPath;
+}
+
+function buildRemoteCheckDbPhp(token) {
+  const safeToken = String(token).replace(/'/g, '');
+  return [
+    '<?php',
+    "header('Content-Type: application/json; charset=utf-8');",
+    `$expectedToken = '${safeToken}';`,
+    "if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); echo json_encode(['ok' => false, 'error' => 'Method not allowed']); exit; }",
+    "$provided = $_SERVER['HTTP_X_MYSTACK_TOKEN'] ?? ($_POST['token'] ?? '');",
+    "if (!is_string($provided) || !hash_equals($expectedToken, $provided)) { http_response_code(403); echo json_encode(['ok' => false, 'error' => 'Forbidden']); exit; }",
+    '$db = null;',
+    'try {',
+    "  $host = trim((string)($_POST['db_host'] ?? 'localhost')) ?: 'localhost';",
+    "  $port = (int)($_POST['db_port'] ?? 3306);",
+    "  if ($port < 1 || $port > 65535) { $port = 3306; }",
+    "  $name = trim((string)($_POST['db_name'] ?? ''));",
+    "  $user = trim((string)($_POST['db_user'] ?? ''));",
+    "  $pass = (string)($_POST['db_pass'] ?? '');",
+    "  if ($name === '' || $user === '') { throw new RuntimeException('Missing remote database credentials.'); }",
+    '  mysqli_report(MYSQLI_REPORT_OFF);',
+    '  $db = @new mysqli($host, $user, $pass, $name, $port);',
+    '  if ($db->connect_errno) {',
+    '    if ($db->connect_errno === 1049) { echo json_encode(["ok" => true, "exists" => false, "tableCount" => 0, "tables" => []]); exit; }',
+    '    throw new RuntimeException($db->connect_error);',
+    '  }',
+    '  $tables = [];',
+    "  $res = $db->query('SHOW TABLES');",
+    '  if ($res) { while ($row = $res->fetch_array()) { $tables[] = (string)$row[0]; } $res->free(); }',
+    '  echo json_encode(["ok" => true, "exists" => true, "tableCount" => count($tables), "tables" => array_slice($tables, 0, 15)]);',
+    '} catch (Throwable $e) {',
+    '  http_response_code(500);',
+    '  echo json_encode(["ok" => false, "error" => $e->getMessage()]);',
+    '} finally {',
+    '  if ($db instanceof mysqli) { @$db->close(); }',
+    '  @unlink(__FILE__);',
+    '}'
+  ].join('\n');
+}
+
+async function checkRemoteDatabase({ projectDir = '', ftpConfig = {}, dbConfig = {}, options = {}, clientExe = '' }) {
+  const name = String(dbConfig?.name || '').trim();
+  const user = String(dbConfig?.user || '').trim();
+  const host = String(dbConfig?.host || 'localhost').trim() || 'localhost';
+  const port = Number(dbConfig?.port) || 3306;
+  const pass = String(dbConfig?.pass ?? '');
+  if (!name || !user) {
+    throw new Error('Vui lòng nhập đầy đủ DB Name và DB User của Host Demo.');
+  }
+  const method = resolveImportMethod(options.importMode || 'auto', ftpConfig.demoUrl || '', host);
+
+  if (method === 'direct_mysql') {
+    if (!clientExe) throw new Error('Không tìm thấy mysql/mariadb client để kiểm tra trực tiếp.');
+    try {
+      const raw = await runClientSql(clientExe, { host, port, user, pass }, name, 'SHOW TABLES;');
+      const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const tables = lines.filter((line, idx) => !(idx === 0 && /^Tables_in_/i.test(line)));
+      return { exists: true, tableCount: tables.length, tables: tables.slice(0, 15), method };
+    } catch (error) {
+      if (/Unknown database/i.test(error.message)) {
+        return { exists: false, tableCount: 0, tables: [], method };
+      }
+      throw error;
+    }
+  }
+
+  const cleanUrl = String(ftpConfig.demoUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    return { exists: true, tableCount: 0, tables: [], method, skippedCheck: true };
+  }
+
+  const remoteBase = normalizeRemotePosix(ftpConfig.remotePath, '/public_html');
+  const hasPublicDir = Boolean(projectDir && fs.existsSync(path.join(projectDir, 'public', 'index.php')));
+  const candidates = [remoteBase];
+  if (hasPublicDir) candidates.push(path.posix.join(remoteBase, 'public'));
+
+  const id = crypto.randomBytes(8).toString('hex');
+  const token = crypto.randomBytes(24).toString('hex');
+  const phpName = `_mystack_chkdb_${id}.php`;
+  const client = new FtpClient(ftpConfig);
+  const uploadedTemps = [];
+
+  try {
+    await client.connect();
+    await client.ensureDir(remoteBase);
+    for (let i = 0; i < candidates.length; i += 1) {
+      const dir = candidates[i];
+      const remotePhp = path.posix.join(dir, phpName);
+      await client.uploadBuffer(Buffer.from(buildRemoteCheckDbPhp(token), 'utf8'), remotePhp);
+      uploadedTemps.push(remotePhp);
+
+      const res = await fetch(`${cleanUrl}/${phpName}`, {
+        method: 'POST',
+        headers: {
+          'X-MyStack-Token': token,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: new URLSearchParams({
+          token,
+          db_host: host,
+          db_port: String(port),
+          db_name: name,
+          db_user: user,
+          db_pass: pass
+        })
+      });
+      if (res.status === 404 && i < candidates.length - 1) {
+        try { await client.deleteFile(remotePhp); } catch {}
+        continue;
+      }
+      const rawText = await res.text();
+      let parsed = null;
+      try { parsed = JSON.parse(rawText); } catch {}
+      if (!res.ok || !parsed || !parsed.ok) {
+        throw new Error(parsed?.error || `Kiểm tra DB trên host thất bại (HTTP ${res.status})`);
+      }
+      return {
+        exists: Boolean(parsed.exists),
+        tableCount: Number(parsed.tableCount) || 0,
+        tables: Array.isArray(parsed.tables) ? parsed.tables : [],
+        method
+      };
+    }
+    return { exists: true, tableCount: 0, tables: [], method, skippedCheck: true };
+  } finally {
+    for (const tempFile of uploadedTemps) {
+      try { await client.deleteFile(tempFile); } catch {}
+    }
+    await client.close();
+  }
 }
 
 function buildRemoteImporterPhp(token, sqlFilename, cleanTables = false) {
@@ -571,13 +981,181 @@ async function exportAndSanitizeSql(databaseApi, localDbName, destFile) {
   return rawFile;
 }
 
-async function deployProject({ projectDir, ftpConfig, dbConfig, options = {}, databaseApi, backupsDir, clientExe = '', onProgress }) {
+function checkAborted(signal) {
+  if (signal?.aborted) {
+    const err = new Error('Đã hủy tiến trình deploy.');
+    err.name = 'AbortError';
+    throw err;
+  }
+}
+
+async function withRetry(fn, retries = 2, signal = null) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    checkAborted(signal);
+    try {
+      return await fn(attempt);
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      lastError = error;
+      if (attempt < retries) {
+        await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError;
+}
+
+function buildRemoteUnzipPhp(token, zipFilename) {
+  const safeToken = String(token).replace(/'/g, '');
+  const safeZip = String(zipFilename).replace(/'/g, '');
+  return [
+    '<?php',
+    '@set_time_limit(0);',
+    "@ini_set('memory_limit', '512M');",
+    "header('Content-Type: application/json; charset=utf-8');",
+    `$expectedToken = '${safeToken}';`,
+    `$zipFile = __DIR__ . DIRECTORY_SEPARATOR . '${safeZip}';`,
+    "if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); echo json_encode(['ok' => false, 'error' => 'Method not allowed']); exit; }",
+    "$provided = $_SERVER['HTTP_X_MYSTACK_TOKEN'] ?? ($_POST['token'] ?? '');",
+    "if (!is_string($provided) || !hash_equals($expectedToken, $provided)) { http_response_code(403); echo json_encode(['ok' => false, 'error' => 'Forbidden']); exit; }",
+    "if (!class_exists('ZipArchive')) { http_response_code(500); echo json_encode(['ok' => false, 'error' => 'PHP ZipArchive extension is not available on host.']); exit; }",
+    '$zip = new ZipArchive();',
+    'try {',
+    '  if (!is_file($zipFile)) { throw new RuntimeException("ZIP file not found on host."); }',
+    '  if ($zip->open($zipFile) !== true) { throw new RuntimeException("Unable to open ZIP archive."); }',
+    '  $count = $zip->numFiles;',
+    '  if (!$zip->extractTo(__DIR__)) { throw new RuntimeException("Failed to extract ZIP archive."); }',
+    '  $zip->close();',
+    '  echo json_encode(["ok" => true, "extractedFiles" => $count]);',
+    '} catch (Throwable $e) {',
+    '  http_response_code(500);',
+    '  echo json_encode(["ok" => false, "error" => $e->getMessage()]);',
+    '} finally {',
+    '  if (is_file($zipFile)) { @unlink($zipFile); }',
+    '  @unlink(__FILE__);',
+    '}'
+  ].join('\n');
+}
+
+function createZipFromFiles(projectDir, files, zipPath, transformedEnvContent = null) {
+  return new Promise((resolve, reject) => {
+    const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mystack-zip-'));
+    try {
+      for (const file of files) {
+        const dest = path.join(stageDir, file.relativePosix);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        if (transformedEnvContent !== null && file.relativePosix === '.env') {
+          fs.writeFileSync(dest, transformedEnvContent, 'utf8');
+        } else {
+          fs.copyFileSync(file.localPath, dest);
+        }
+      }
+      const tarExe = process.platform === 'win32' ? 'tar.exe' : 'tar';
+      execFile(tarExe, ['-a', '-c', '-f', zipPath, '-C', stageDir, '.'], { windowsHide: true }, (err, _stdout, stderr) => {
+        fs.rmSync(stageDir, { recursive: true, force: true });
+        if (err) {
+          reject(new Error(stderr?.trim() || err.message));
+        } else {
+          resolve(zipPath);
+        }
+      });
+    } catch (error) {
+      fs.rmSync(stageDir, { recursive: true, force: true });
+      reject(error);
+    }
+  });
+}
+
+async function deployViaZipBridge({ client, projectDir, files, remoteBase, ftpConfig, dbConfig, options, signal, onProgress }) {
+  const cleanUrl = String(ftpConfig.demoUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    throw new Error('Chế độ nén ZIP cần nhập URL Demo hợp lệ (http:// hoặc https://) để giải nén trên host.');
+  }
+
+  checkAborted(signal);
+  onProgress?.({ stage: 'zip', message: `Đang nén ${files.length} tệp thành gói ZIP…`, percent: 20 });
+
+  const id = crypto.randomBytes(8).toString('hex');
+  const token = crypto.randomBytes(24).toString('hex');
+  const zipName = `_mystack_pkg_${id}.zip`;
+  const phpName = `_mystack_unzip_${id}.php`;
+  const localZip = path.join(os.tmpdir(), zipName);
+
+  let transformedEnv = null;
+  if (options.autoConfigEnv && files.some(f => f.relativePosix === '.env')) {
+    const envPath = path.join(projectDir, '.env');
+    if (fs.existsSync(envPath)) {
+      transformedEnv = transformEnvContent(fs.readFileSync(envPath, 'utf8'), {
+        appUrl: ftpConfig.demoUrl || '',
+        dbHost: dbConfig?.host || 'localhost',
+        dbName: dbConfig?.name || '',
+        dbUser: dbConfig?.user || '',
+        dbPass: dbConfig?.pass ?? ''
+      });
+    }
+  }
+
+  const uploadedTemps = [];
+  try {
+    await createZipFromFiles(projectDir, files, localZip, transformedEnv);
+    checkAborted(signal);
+
+    const remoteZip = path.posix.join(remoteBase, zipName);
+    const remotePhp = path.posix.join(remoteBase, phpName);
+    onProgress?.({ stage: 'upload', message: 'Đang tải gói ZIP lên host…', percent: 55 });
+    await withRetry(() => client.uploadFile(localZip, remoteZip), 2, signal);
+    uploadedTemps.push(remoteZip);
+
+    await withRetry(() => client.uploadBuffer(Buffer.from(buildRemoteUnzipPhp(token, zipName), 'utf8'), remotePhp), 2, signal);
+    uploadedTemps.push(remotePhp);
+
+    checkAborted(signal);
+    onProgress?.({ stage: 'unzip', message: `Đang giải nén trên ${cleanUrl}…`, percent: 80 });
+    const res = await fetch(`${cleanUrl}/${phpName}`, {
+      method: 'POST',
+      headers: {
+        'X-MyStack-Token': token,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: new URLSearchParams({ token }),
+      signal
+    });
+    const rawText = await res.text();
+    let parsed = null;
+    try { parsed = JSON.parse(rawText); } catch {}
+    if (!res.ok || !parsed || !parsed.ok) {
+      throw new Error(parsed?.error || `Giải nén ZIP thất bại (HTTP ${res.status}): ${rawText.slice(0, 200)}`);
+    }
+    return { extractedFiles: Number(parsed.extractedFiles) || files.length };
+  } finally {
+    fs.rmSync(localZip, { force: true });
+    for (const tempFile of uploadedTemps) {
+      try { await client.deleteFile(tempFile); } catch {}
+    }
+  }
+}
+
+async function deployProject({
+  projectDir,
+  ftpConfig,
+  dbConfig,
+  options = {},
+  databaseApi,
+  backupsDir,
+  manifestsDir = '',
+  profileId = '',
+  clientExe = '',
+  signal = null,
+  onProgress
+}) {
   const startedAt = Date.now();
   const remoteBase = path.posix.normalize('/' + String(ftpConfig.remotePath || '/public_html').replace(/\\/g, '/')).replace(/\/+$/, '') || '/';
   let exportedSqlFile = '';
   let remoteSqlPath = '';
   let dbImportResult = null;
 
+  checkAborted(signal);
   if (options.exportDb && options.localDbName) {
     onProgress?.({ stage: 'export_db', message: `Đang export database ${options.localDbName}…`, percent: 5 });
     const sqlName = backupFilename(options.localDbName);
@@ -585,48 +1163,120 @@ async function deployProject({ projectDir, ftpConfig, dbConfig, options = {}, da
     exportedSqlFile = await exportAndSanitizeSql(databaseApi, options.localDbName, destFile);
   }
 
+  checkAborted(signal);
   onProgress?.({ stage: 'scan', message: 'Đang quét danh sách tệp dự án…', percent: 10 });
-  const { files, totalBytes } = collectUploadFiles(projectDir, { includeVendor: options.includeVendor });
+  const { files: allFiles, totalBytes } = collectUploadFiles(projectDir, {
+    includeVendor: options.includeVendor,
+    excludePatterns: options.excludePatterns
+  });
+
+  const mFile = manifestsDir ? manifestFilePath(manifestsDir, profileId || ftpConfig.id || ftpConfig.host, projectDir) : '';
+  const prevManifest = mFile ? loadManifest(mFile) : {};
+  const { toUpload, skipped } = filterIncrementalFiles(allFiles, prevManifest, {
+    incremental: Boolean(options.incremental),
+    autoConfigEnv: Boolean(options.autoConfigEnv)
+  });
+
   const shouldUploadSqlOnly = Boolean(exportedSqlFile && !options.autoImportDb && options.uploadSql !== false);
-  const totalFiles = files.length + (shouldUploadSqlOnly ? 1 : 0);
+  const totalFiles = toUpload.length + (shouldUploadSqlOnly ? 1 : 0);
 
   const client = new FtpClient(ftpConfig);
+  const extraClients = [];
   let uploadedFiles = 0;
   let uploadedBytes = 0;
 
   try {
+    checkAborted(signal);
     onProgress?.({ stage: 'connect', message: `Đang kết nối FTP ${ftpConfig.host}…`, percent: 12 });
     await client.connect();
     await client.ensureDir(remoteBase);
 
-    for (const file of files) {
-      const remoteFile = path.posix.join(remoteBase, file.relativePosix);
-      if (options.autoConfigEnv && file.relativePosix === '.env') {
-        const rawEnv = fs.readFileSync(file.localPath, 'utf8');
-        const transformed = transformEnvContent(rawEnv, {
-          appUrl: ftpConfig.demoUrl || '',
-          dbHost: dbConfig?.host || 'localhost',
-          dbName: dbConfig?.name || '',
-          dbUser: dbConfig?.user || '',
-          dbPass: dbConfig?.pass ?? ''
-        });
-        await client.uploadBuffer(Buffer.from(transformed, 'utf8'), remoteFile);
-      } else {
-        await client.uploadFile(file.localPath, remoteFile);
-      }
-      uploadedFiles += 1;
-      uploadedBytes += file.size;
-      const pct = totalFiles ? Math.min(90, 15 + Math.round((uploadedFiles / totalFiles) * 75)) : 90;
-      onProgress?.({
-        stage: 'upload',
-        message: `Đang đẩy (${uploadedFiles}/${totalFiles}): ${file.relativePosix}`,
-        uploadedFiles,
-        totalFiles,
-        currentFile: file.relativePosix,
-        percent: pct
+    if (options.zipDeploy && toUpload.length > 0) {
+      await deployViaZipBridge({
+        client,
+        projectDir,
+        files: toUpload,
+        remoteBase,
+        ftpConfig,
+        dbConfig,
+        options,
+        signal,
+        onProgress
       });
+      uploadedFiles = toUpload.length;
+      uploadedBytes = toUpload.reduce((sum, f) => sum + f.size, 0);
+    } else if (toUpload.length > 0) {
+      const concurrency = Math.max(1, Math.min(3, Number(options.concurrency) || 1));
+      const workers = [client];
+      for (let w = 1; w < concurrency; w += 1) {
+        try {
+          const extra = new FtpClient(ftpConfig);
+          await extra.connect();
+          await extra.ensureDir(remoteBase);
+          workers.push(extra);
+          extraClients.push(extra);
+        } catch {
+          break;
+        }
+      }
+
+      let cursor = 0;
+      const uploadOne = async (workerClient, file) => {
+        checkAborted(signal);
+        const remoteFile = path.posix.join(remoteBase, file.relativePosix);
+        await withRetry(async attempt => {
+          if (attempt > 0) {
+            await workerClient.close();
+            await workerClient.connect();
+            await workerClient.ensureDir(remoteBase);
+          }
+          if (options.autoConfigEnv && file.relativePosix === '.env') {
+            const rawEnv = fs.readFileSync(file.localPath, 'utf8');
+            const transformed = transformEnvContent(rawEnv, {
+              appUrl: ftpConfig.demoUrl || '',
+              dbHost: dbConfig?.host || 'localhost',
+              dbName: dbConfig?.name || '',
+              dbUser: dbConfig?.user || '',
+              dbPass: dbConfig?.pass ?? ''
+            });
+            await workerClient.uploadBuffer(Buffer.from(transformed, 'utf8'), remoteFile);
+          } else {
+            await workerClient.uploadFile(file.localPath, remoteFile);
+          }
+        }, 2, signal);
+
+        uploadedFiles += 1;
+        uploadedBytes += file.size;
+        const pct = totalFiles ? Math.min(90, 15 + Math.round((uploadedFiles / totalFiles) * 75)) : 90;
+        onProgress?.({
+          stage: 'upload',
+          message: `Đang đẩy (${uploadedFiles}/${totalFiles}): ${file.relativePosix}`,
+          uploadedFiles,
+          totalFiles,
+          currentFile: file.relativePosix,
+          percent: pct
+        });
+      };
+
+      await Promise.all(workers.map(async workerClient => {
+        while (cursor < toUpload.length) {
+          checkAborted(signal);
+          const idx = cursor;
+          cursor += 1;
+          await uploadOne(workerClient, toUpload[idx]);
+        }
+      }));
     }
 
+    if (mFile) {
+      const nextManifest = {};
+      for (const f of allFiles) {
+        nextManifest[f.relativePosix] = { size: f.size, mtimeMs: f.mtimeMs };
+      }
+      saveManifest(mFile, nextManifest);
+    }
+
+    checkAborted(signal);
     if (exportedSqlFile && options.autoImportDb) {
       const hasPublicDir = fs.existsSync(path.join(projectDir, 'public', 'index.php'));
       dbImportResult = await importRemoteDatabase({
@@ -651,7 +1301,7 @@ async function deployProject({ projectDir, ftpConfig, dbConfig, options = {}, da
         totalFiles,
         percent: 97
       });
-      await client.uploadFile(exportedSqlFile, remoteSqlPath);
+      await withRetry(() => client.uploadFile(exportedSqlFile, remoteSqlPath), 2, signal);
       uploadedFiles += 1;
     }
 
@@ -659,7 +1309,10 @@ async function deployProject({ projectDir, ftpConfig, dbConfig, options = {}, da
     return {
       uploadedFiles,
       totalFiles,
+      scannedFiles: allFiles.length,
+      skippedFiles: skipped.length,
       totalBytes,
+      uploadedBytes,
       exportedSqlFile,
       remoteSqlPath,
       dbImportResult,
@@ -667,12 +1320,13 @@ async function deployProject({ projectDir, ftpConfig, dbConfig, options = {}, da
       durationMs: Date.now() - startedAt
     };
   } finally {
-    await client.close();
+    await Promise.all([client, ...extraClients].map(c => c.close().catch(() => {})));
   }
 }
 
-async function syncDatabaseToHost({ projectDir = '', ftpConfig = {}, dbConfig = {}, options = {}, databaseApi, backupsDir, clientExe = '', onProgress }) {
+async function syncDatabaseToHost({ projectDir = '', ftpConfig = {}, dbConfig = {}, options = {}, databaseApi, backupsDir, clientExe = '', signal = null, onProgress }) {
   const startedAt = Date.now();
+  checkAborted(signal);
   if (!options.localDbName) {
     throw new Error('Vui lòng chọn Database Local cần xuất.');
   }
@@ -684,6 +1338,7 @@ async function syncDatabaseToHost({ projectDir = '', ftpConfig = {}, dbConfig = 
   const sqlName = backupFilename(options.localDbName);
   const destFile = path.join(backupsDir, sqlName);
   const exportedSqlFile = await exportAndSanitizeSql(databaseApi, options.localDbName, destFile);
+  checkAborted(signal);
 
   const method = resolveImportMethod(options.importMode || 'auto', ftpConfig.demoUrl || '', dbConfig.host);
   if (method === 'direct_mysql') {
@@ -711,9 +1366,11 @@ async function syncDatabaseToHost({ projectDir = '', ftpConfig = {}, dbConfig = 
   const hasPublicDir = Boolean(projectDir && fs.existsSync(path.join(projectDir, 'public', 'index.php')));
   const client = new FtpClient(ftpConfig);
   try {
+    checkAborted(signal);
     onProgress?.({ stage: 'connect', message: `Đang kết nối FTP ${ftpConfig.host}…`, percent: 55 });
     await client.connect();
     await client.ensureDir(remoteBase);
+    checkAborted(signal);
     const dbImportResult = await importRemoteDatabase({
       client,
       remoteBase,
@@ -745,11 +1402,25 @@ module.exports = {
   parseEnvValues,
   readProjectDeployMeta,
   transformEnvContent,
+  parseExcludePatterns,
   collectUploadFiles,
+  manifestFilePath,
+  loadManifest,
+  saveManifest,
+  filterIncrementalFiles,
+  previewDeploy,
   testFtpConnection,
+  listRemoteDirectory,
+  scanRemoteDomains,
+  createRemoteFolder,
+  createRemoteFile,
+  deleteRemoteEntry,
   sanitizeSqlForRemoteImport,
   sanitizeSqlFileStream,
   buildRemoteImporterPhp,
+  buildRemoteCheckDbPhp,
+  buildRemoteUnzipPhp,
+  checkRemoteDatabase,
   resolveImportMethod,
   deployProject,
   syncDatabaseToHost

@@ -289,10 +289,10 @@ async function extractZip(zipPath, destDir) {
   }
 }
 
-async function initDatabase(dbApi, { dbName, dbMode, overwrite, sqlFile }) {
+async function initDatabase(dbApi, { dbName, dbMode, overwrite, overwriteDb, sqlFile }) {
   if (dbMode === 'none') return;
   const valid = validateDbName(dbName);
-  if (overwrite) {
+  if (overwrite || overwriteDb) {
     await dbApi.drop(valid, valid).catch(() => {});
   }
   await dbApi.create(valid).catch(error => {
@@ -304,7 +304,7 @@ async function initDatabase(dbApi, { dbName, dbMode, overwrite, sqlFile }) {
   }
 }
 
-async function scaffoldProject({ www, parent, projectName, sourceType, sourcePath, speedMode, overwrite, envVars, dbApi, dbName, dbMode, sqlFile }) {
+async function scaffoldProject({ www, parent, projectName, sourceType, sourcePath, speedMode, overwrite, overwriteDb, envVars, dbApi, dbName, dbMode, sqlFile }) {
   const normalizedName = normalizeProjectName(projectName);
   if (!normalizedName) throw new Error('Tên dự án không hợp lệ.');
   const siteName = normalizeSiteName(normalizedName);
@@ -337,7 +337,7 @@ async function scaffoldProject({ www, parent, projectName, sourceType, sourcePat
   fs.writeFileSync(path.join(destDir, '.env'), envContent, 'utf8');
 
   if (dbMode && dbMode !== 'none' && dbApi) {
-    await initDatabase(dbApi, { dbName, dbMode, overwrite, sqlFile });
+    await initDatabase(dbApi, { dbName, dbMode, overwrite, overwriteDb, sqlFile });
   }
 
   return {

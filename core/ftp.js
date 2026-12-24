@@ -3,6 +3,59 @@ const net = require('node:net');
 const tls = require('node:tls');
 const path = require('node:path');
 
+function parseListLine(line) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed || /^total\s+\d+$/i.test(trimmed)) return null;
+
+  const unixMatch = trimmed.match(/^([dl\-cbps])([rwxstST\-]{9})\s+\d+\s+\S+\s+\S+\s+(\d+)\s+([A-Za-z]{3}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4}))\s+(.+)$/);
+  if (unixMatch) {
+    const typeChar = unixMatch[1];
+    let name = unixMatch[5].trim();
+    if (typeChar === 'l' && name.includes(' -> ')) {
+      name = name.split(' -> ')[0].trim();
+    }
+    if (!name || name === '.' || name === '..') return null;
+    return {
+      name,
+      isDirectory: typeChar === 'd' || typeChar === 'l',
+      isSymlink: typeChar === 'l',
+      size: Number(unixMatch[3]) || 0,
+      modified: unixMatch[4].replace(/\s+/g, ' ').trim(),
+      permissions: typeChar + unixMatch[2]
+    };
+  }
+
+  const winMatch = trimmed.match(/^(\d{2}-\d{2}-\d{2,4}\s+\d{2}:\d{2}(?:AM|PM)?)\s+(<DIR>|\d+)\s+(.+)$/i);
+  if (winMatch) {
+    const isDir = winMatch[2].toUpperCase() === '<DIR>';
+    const name = winMatch[3].trim();
+    if (!name || name === '.' || name === '..') return null;
+    return {
+      name,
+      isDirectory: isDir,
+      isSymlink: false,
+      size: isDir ? 0 : (Number(winMatch[2]) || 0),
+      modified: winMatch[1].replace(/\s+/g, ' ').trim(),
+      permissions: ''
+    };
+  }
+
+  return null;
+}
+
+function parseListOutput(rawText) {
+  const entries = [];
+  for (const line of String(rawText || '').split(/\r?\n/)) {
+    const parsed = parseListLine(line);
+    if (parsed) entries.push(parsed);
+  }
+  entries.sort((a, b) => {
+    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+  return entries;
+}
+
 function isPrivateIp(ip) {
   return /^(10\.|127\.|192\.168\.|0\.0\.0\.0|172\.(1[6-9]|2\d|3[0-1])\.)/.test(ip);
 }
@@ -231,6 +284,39 @@ class FtpClient {
     await doneReply;
   }
 
+  async listDir(remoteDir = '/') {
+    const normalized = path.posix.normalize('/' + String(remoteDir || '/').replace(/\\/g, '/')).replace(/\/+$/, '') || '/';
+    await this.command(`CWD ${normalized}`);
+    const dataSock = await this.openDataSocket();
+    const listPromise = this.command('LIST');
+    const chunks = [];
+    const dataDone = new Promise((resolve, reject) => {
+      dataSock.on('data', chunk => chunks.push(chunk));
+      dataSock.once('error', reject);
+      dataSock.once('end', resolve);
+      dataSock.once('close', resolve);
+    });
+    const preReply = await listPromise;
+    if (preReply.code !== 150 && preReply.code !== 125) {
+      dataSock.destroy();
+      throw new Error(preReply.message);
+    }
+    const doneReply = this.readReply();
+    await dataDone;
+    await doneReply;
+    const raw = Buffer.concat(chunks).toString('utf8');
+    return {
+      currentPath: normalized,
+      entries: parseListOutput(raw)
+    };
+  }
+
+  async deleteDir(remoteDir) {
+    const posixPath = path.posix.normalize('/' + String(remoteDir).replace(/\\/g, '/')).replace(/\/+$/, '') || '/';
+    await this.command(`RMD ${posixPath}`);
+    this.verifiedDirs.delete(posixPath);
+  }
+
   async deleteFile(remoteFilePath) {
     const posixPath = path.posix.normalize('/' + String(remoteFilePath).replace(/\\/g, '/'));
     try {
@@ -253,4 +339,4 @@ class FtpClient {
   }
 }
 
-module.exports = { FtpClient, parsePasv, isPrivateIp };
+module.exports = { FtpClient, parsePasv, isPrivateIp, parseListLine, parseListOutput };

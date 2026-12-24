@@ -252,19 +252,21 @@ function scanTablesFromMap(tableMap, sourceLang) {
 async function fetchDatabaseColumnsMap(clientExe, conn, database) {
   const validDb = validateName(database);
   const safeDb = validDb.replace(/'/g, "''");
-  const sql = `SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = '${safeDb}' ORDER BY TABLE_NAME, ORDINAL_POSITION;`;
+  const sql = `SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, EXTRA, COLUMN_KEY FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = '${safeDb}' ORDER BY TABLE_NAME, ORDINAL_POSITION;`;
   const output = await runSql(clientExe, conn, sql);
   const tableMap = new Map();
   for (const line of output.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const parts = line.split('\t');
     if (parts.length < 3) continue;
-    const [tableName, columnName, columnType, isNullable] = parts;
+    const [tableName, columnName, columnType, isNullable, extra = '', columnKey = ''] = parts;
     if (!tableMap.has(tableName)) tableMap.set(tableName, []);
     tableMap.get(tableName).push({
       name: columnName,
       type: columnType,
-      nullable: isNullable !== 'NO'
+      nullable: isNullable !== 'NO',
+      autoIncrement: /auto_increment/i.test(extra),
+      columnKey
     });
   }
   return tableMap;
@@ -352,11 +354,61 @@ async function executeMultiLanguage({ clientExe, conn: rawConn, database, source
     }
 
     if (detected.mode === 'row_clone') {
+      const langCol = validateColumnName(detected.columns[0].name);
+      const safeSrc = src.replace(/'/g, "''");
+      const safeTgt = tgt.replace(/'/g, "''");
+      const countSql = `SELECT COUNT(*) FROM \`${tableName}\` WHERE \`${langCol}\` = '${safeTgt}';`;
+      const countOut = await runSql(clientExe, conn, countSql, validDb);
+      const existingCount = Number.parseInt(countOut.trim().split(/\r?\n/).pop(), 10) || 0;
+
+      if (existingCount > 0) {
+        details.push({
+          table: tableName,
+          mode: 'row_clone',
+          langCol,
+          rowsCloned: 0,
+          alreadyExists: true,
+          columns: [{
+            sourceCol: langCol,
+            targetCol: langCol,
+            created: false,
+            rowsUpdated: 0
+          }]
+        });
+        continue;
+      }
+
+      const cloneCols = columns.filter(c => !c.autoIncrement).map(c => validateColumnName(c.name));
+      if (!cloneCols.length) {
+        details.push({
+          table: tableName,
+          mode: 'row_clone',
+          skippedReason: 'Không có cột hợp lệ để nhân bản.',
+          columns: []
+        });
+        continue;
+      }
+
+      tablesProcessed += 1;
+      const insertColsSql = cloneCols.map(c => `\`${c}\``).join(', ');
+      const selectExprsSql = cloneCols.map(c => (c === langCol ? `'${safeTgt}'` : `\`${c}\``)).join(', ');
+      const cloneSql = `INSERT INTO \`${tableName}\` (${insertColsSql}) SELECT ${selectExprsSql} FROM \`${tableName}\` WHERE \`${langCol}\` = '${safeSrc}'; SELECT ROW_COUNT();`;
+      const cloneOut = await runSql(clientExe, conn, cloneSql, validDb);
+      const cloned = Number.parseInt(cloneOut.trim().split(/\r?\n/).pop(), 10) || 0;
+      rowsUpdated += cloned;
+
       details.push({
         table: tableName,
         mode: 'row_clone',
-        skippedReason: 'Chế độ row_clone hiện chỉ nhận diện cấu trúc, chưa hỗ trợ nhân bản dòng tự động.',
-        columns: []
+        langCol,
+        rowsCloned: cloned,
+        alreadyExists: false,
+        columns: [{
+          sourceCol: langCol,
+          targetCol: `${langCol}=${tgt}`,
+          created: false,
+          rowsUpdated: cloned
+        }]
       });
       continue;
     }

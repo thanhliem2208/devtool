@@ -103,6 +103,11 @@ function createDatabaseApi(options) {
   const common = ['--no-defaults', '--protocol=TCP', '--default-character-set=utf8mb4', '--host=127.0.0.1', `--port=${port}`, `--user=${options.user ?? 'root'}`];
   return {
     list: async () => (await run(mariadb, [...common, '--batch', '--skip-column-names', '-e', 'SHOW DATABASES'])).split(/\r?\n/).filter(Boolean),
+    exists: async name => {
+      const valid = validateName(name);
+      const list = (await run(mariadb, [...common, '--batch', '--skip-column-names', '-e', 'SHOW DATABASES'])).split(/\r?\n/).filter(Boolean);
+      return list.some(item => item.toLowerCase() === valid.toLowerCase());
+    },
     tables: async name => (await run(mariadb, [...common, '--batch', '--skip-column-names', '-e', `SHOW TABLES FROM \`${validateName(name)}\``])).split(/\r?\n/).filter(Boolean),
     queryReadOnly: async (name, sql) => {
       const validName = validateName(name);
@@ -118,6 +123,11 @@ function createDatabaseApi(options) {
       return truncated ? `${text}\n… (đã cắt bớt kết quả)` : text;
     },
     create: name => run(mariadb, [...common, '-e', `CREATE DATABASE \`${validateName(name)}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`]),
+    recreate: async name => {
+      const valid = validateName(name);
+      await run(mariadb, [...common, '-e', `DROP DATABASE IF EXISTS \`${valid}\``]);
+      return run(mariadb, [...common, '-e', `CREATE DATABASE \`${valid}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`]);
+    },
     drop: (name, confirmation = '') => { const valid = validateName(name); if (confirmation !== valid) throw new Error('Nhập đúng tên database để xác nhận xoá.'); return run(mariadb, [...common, '-e', `DROP DATABASE \`${valid}\``]); },
     backup: async (name, destination, onProgress) => {
       const valid = validateName(name);

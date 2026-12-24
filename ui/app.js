@@ -218,7 +218,26 @@ function serviceMeta(service, settings) {
   return { mark: service.id.slice(0, 2).toUpperCase(), kindClass: 'runtime', cardClass: 'mail', port: 'Dịch vụ nền', tags: [] };
 }
 
+function syncVipUi(vipActive, vipMode = 'none') {
+  const navDeploy = document.querySelector('.navigation__item[data-view="deploy"]');
+  if (navDeploy) navDeploy.hidden = !vipActive;
+  const deployView = document.querySelector('#view-deploy');
+  if (!vipActive && deployView && !deployView.hidden) {
+    switchView('services');
+  }
+  const badge = document.querySelector('#vip-status-badge');
+  if (badge) {
+    if (vipActive) {
+      badge.textContent = vipMode === 'online' ? 'VIP Online' : 'VIP Offline';
+    } else {
+      badge.textContent = 'Chưa kích hoạt';
+    }
+    badge.className = 'status ' + (vipActive ? 'status--running' : 'status--stopped');
+  }
+}
+
 function render(data) {
+  syncVipUi(Boolean(data?.vipActive), data?.vipMode || 'none');
   if (currentState && currentState.settings.databaseServer !== data.settings.databaseServer) {
     databases = [];
     renderDatabases();
@@ -655,6 +674,9 @@ function fillSettings() {
   const settings = currentState.settings;
   for (const name of ['apachePort', 'apacheSslPort', 'mysqlPort', 'tld', 'databaseServer']) settingsForm.elements[name].value = settings[name];
   for (const name of ['closeToTray', 'startMinimized', 'launchAtLogin', 'httpsAllSites']) settingsForm.elements[name].checked = settings[name];
+  if (settingsForm.elements.vipKey) settingsForm.elements.vipKey.value = settings.vipKey || '';
+  if (settingsForm.elements.vipVerifyUrl) settingsForm.elements.vipVerifyUrl.value = settings.vipVerifyUrl || '';
+  syncVipUi(Boolean(currentState.vipActive), currentState.vipMode || 'none');
   settingsForm.elements.phpRuntime.replaceChildren(...currentState.services.filter(service => service.kind === 'php').map(service => {
     const option = document.createElement('option');
     option.className = 'field__option';
@@ -1244,8 +1266,20 @@ if (scaffoldDialog) {
     if (!sourcePath) { showNotice('Hãy chọn nguồn mã nguồn hoặc file .zip trước.', true); return; }
     const parent = activeParent();
     const dbMode = dbModeSelect.value;
-    const dbName = dbNameInput.value.trim();
+    let dbName = dbNameInput.value.trim();
     if (dbMode !== 'none' && !dbName) { showNotice('Hãy nhập tên database.', true); return; }
+    let overwriteDb = false;
+    const overwriteFolder = document.querySelector('#scaffold-overwrite').checked;
+    if (dbMode !== 'none' && !overwriteFolder) {
+      const choice = await resolveDuplicateDatabase(dbName, { allowSqlRestore: false });
+      if (choice.action === 'cancel') return;
+      if (choice.action === 'other') {
+        dbName = choice.dbName;
+        dbNameInput.value = dbName;
+      } else if (choice.action === 'replace') {
+        overwriteDb = true;
+      }
+    }
     const autoSync = document.querySelector('#scaffold-autosync').checked;
     const access = computeAccess();
     const payload = {
@@ -1254,7 +1288,8 @@ if (scaffoldDialog) {
       sourceType,
       sourcePath,
       speedMode: speedModeSelect.value,
-      overwrite: document.querySelector('#scaffold-overwrite').checked,
+      overwrite: overwriteFolder,
+      overwriteDb,
       dbMode,
       dbName,
       sqlFile: sqlPathInput.value.trim(),
@@ -1306,7 +1341,114 @@ document.querySelector('#open-phpmyadmin').addEventListener('click', () => reque
 document.querySelector('#open-terminal').addEventListener('click', () => { const site = document.querySelector('#terminal-site').value; if (site) request(() => window.api.openTerminal(site), 'Đã mở terminal cho ' + site); });
 document.querySelector('#database-refresh').addEventListener('click', loadDatabases);
 document.querySelector('#database-open-backups').addEventListener('click', () => request(() => window.api.openPath('backups')));
-document.querySelector('#database-create').addEventListener('submit', async event => { event.preventDefault(); const input = document.querySelector('#database-name'); const result = await mutate(() => window.api.createDatabase(input.value.trim()), 'Đã tạo database.'); if (result !== undefined) { input.value = ''; loadDatabases(); } });
+function suggestUniqueDbName(base, existingList) {
+  const lowerSet = new Set(existingList.map(item => item.toLowerCase()));
+  let idx = 2;
+  let candidate = `${base}_${idx}`;
+  while (lowerSet.has(candidate.toLowerCase())) {
+    idx += 1;
+    candidate = `${base}_${idx}`;
+  }
+  return candidate;
+}
+
+async function resolveDuplicateDatabase(dbName, { allowSqlRestore = true } = {}) {
+  let existing = [];
+  try {
+    existing = await window.api.databases() || [];
+  } catch {
+    return { action: 'proceed', dbName, overwriteDb: false };
+  }
+  const matched = existing.find(item => item.toLowerCase() === dbName.toLowerCase());
+  if (!matched) {
+    return { action: 'proceed', dbName, overwriteDb: false };
+  }
+
+  const dialog = document.querySelector('#db-duplicate-dialog');
+  const desc = document.querySelector('#db-dup-desc');
+  const newNameInput = document.querySelector('#db-dup-new-name');
+  const replaceSqlBtn = document.querySelector('#db-dup-replace-sql');
+  const replaceBtn = document.querySelector('#db-dup-replace');
+  const cancelBtn = document.querySelector('#db-dup-cancel');
+  const closeBtn = document.querySelector('#db-dup-close');
+  const form = document.querySelector('#db-dup-form');
+
+  desc.textContent = `Đã có database "${matched}" trong hệ thống. Bạn muốn tạo database khác hay thay dữ liệu trên database này?`;
+  newNameInput.value = suggestUniqueDbName(matched, existing);
+  replaceSqlBtn.hidden = !allowSqlRestore;
+
+  return new Promise(resolve => {
+    const cleanup = () => {
+      form.removeEventListener('submit', onSubmitOther);
+      replaceBtn.removeEventListener('click', onReplace);
+      replaceSqlBtn.removeEventListener('click', onReplaceSql);
+      cancelBtn.removeEventListener('click', onCancel);
+      closeBtn.removeEventListener('click', onCancel);
+      dialog.removeEventListener('cancel', onDialogCancel);
+    };
+    const finish = result => {
+      cleanup();
+      if (dialog.open) dialog.close();
+      resolve(result);
+    };
+    const onSubmitOther = event => {
+      event.preventDefault();
+      const nextName = newNameInput.value.trim();
+      if (!nextName) { newNameInput.focus(); return; }
+      if (existing.some(item => item.toLowerCase() === nextName.toLowerCase())) {
+        showNotice(`Database "${nextName}" cũng đã tồn tại, hãy chọn tên khác.`, true);
+        newNameInput.focus();
+        return;
+      }
+      finish({ action: 'other', dbName: nextName, overwriteDb: false });
+    };
+    const onReplace = () => finish({ action: 'replace', dbName: matched, overwriteDb: true });
+    const onReplaceSql = () => finish({ action: 'replace_sql', dbName: matched, overwriteDb: true });
+    const onCancel = () => finish({ action: 'cancel' });
+    const onDialogCancel = event => {
+      event.preventDefault();
+      finish({ action: 'cancel' });
+    };
+
+    form.addEventListener('submit', onSubmitOther);
+    replaceBtn.addEventListener('click', onReplace);
+    replaceSqlBtn.addEventListener('click', onReplaceSql);
+    cancelBtn.addEventListener('click', onCancel);
+    closeBtn.addEventListener('click', onCancel);
+    dialog.addEventListener('cancel', onDialogCancel);
+    dialog.showModal();
+  });
+}
+
+document.querySelector('#database-create').addEventListener('submit', async event => {
+  event.preventDefault();
+  const input = document.querySelector('#database-name');
+  const rawName = input.value.trim();
+  if (!rawName) return;
+
+  const choice = await resolveDuplicateDatabase(rawName, { allowSqlRestore: true });
+  if (choice.action === 'cancel') return;
+
+  if (choice.action === 'replace') {
+    const res = await mutate(() => window.api.recreateDatabase(choice.dbName), `Đã tạo lại (thay trắng) database "${choice.dbName}".`);
+    if (res !== undefined) { input.value = ''; loadDatabases(); }
+    return;
+  }
+
+  if (choice.action === 'replace_sql') {
+    const recreated = await mutate(() => window.api.recreateDatabase(choice.dbName), `Đã làm sạch database "${choice.dbName}".`);
+    if (recreated !== undefined) {
+      await mutate(() => window.api.restoreDatabase(choice.dbName), `Đã nạp lại dữ liệu SQL cho "${choice.dbName}".`);
+      input.value = '';
+      loadDatabases();
+    }
+    return;
+  }
+
+  const targetName = choice.dbName || rawName;
+  const result = await mutate(() => window.api.createDatabase(targetName), `Đã tạo database "${targetName}".`);
+  if (result !== undefined) { input.value = ''; loadDatabases(); }
+});
 document.querySelector('#open-root').addEventListener('click', () => request(() => window.api.openPath('root')));
 document.querySelector('#quit-app').addEventListener('click', () => request(() => window.api.quit()));
 document.querySelector('#install-cancel').addEventListener('click', () => installDialog.close());
@@ -1324,7 +1466,9 @@ settingsForm.addEventListener('submit', async event => {
     apachePort: Number(form.get('apachePort')), apacheSslPort: Number(form.get('apacheSslPort')), mysqlPort: Number(form.get('mysqlPort')), databaseServer: form.get('databaseServer'), mysqlVersion: form.get('mysqlVersion') || 'mysql84',
     tld: form.get('tld'), phpRuntime: form.get('phpRuntime'),
     autostart: form.getAll('autostart'),
-    closeToTray: form.get('closeToTray') === 'on', startMinimized: form.get('startMinimized') === 'on', launchAtLogin: form.get('launchAtLogin') === 'on', httpsAllSites: form.get('httpsAllSites') === 'on'
+    closeToTray: form.get('closeToTray') === 'on', startMinimized: form.get('startMinimized') === 'on', launchAtLogin: form.get('launchAtLogin') === 'on', httpsAllSites: form.get('httpsAllSites') === 'on',
+    vipKey: String(form.get('vipKey') || '').trim(),
+    vipVerifyUrl: String(form.get('vipVerifyUrl') || '').trim()
   }), 'Đã lưu cài đặt.');
   if (data) fillSettings();
 });
@@ -1456,8 +1600,9 @@ function renderMlPreview() {
   const src = mlSourceLang() || 'vi';
   const tgt = mlTargetLang() || '?';
   const dupTables = mlState.tables.filter(t => t.mode === 'column_duplicate');
+  const cloneTables = mlState.tables.filter(t => t.mode === 'row_clone');
   let pairs = [];
-  if (dupTables.length) {
+  if (dupTables.length || cloneTables.length) {
     const seen = new Set();
     for (const t of dupTables) {
       for (const col of t.columns) {
@@ -1472,6 +1617,18 @@ function renderMlPreview() {
         if (pairs.length >= 6) break;
       }
       if (pairs.length >= 6) break;
+    }
+    for (const t of cloneTables) {
+      if (pairs.length >= 6) break;
+      const colName = t.columns?.[0]?.name || 'lang';
+      const key = `row:${colName}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        pairs.push({
+          srcCol: `${colName}=${src}`,
+          tgtCol: `${colName}=${tgt} (dòng)`
+        });
+      }
     }
   } else {
     pairs = ['name', 'desc', 'content', 'slug'].map(p => ({
@@ -1656,7 +1813,13 @@ function renderMlResult(result) {
     tbl.textContent = entry.table;
     const mode = document.createElement('span');
     mode.className = 'status ' + (entry.skippedReason ? 'status--stopped' : 'status--installed');
-    mode.textContent = entry.skippedReason ? 'Bỏ qua' : `${entry.columns.length} cột`;
+    if (entry.skippedReason) {
+      mode.textContent = 'Bỏ qua';
+    } else if (entry.mode === 'row_clone') {
+      mode.textContent = entry.alreadyExists ? 'Đã có dữ liệu' : `+${entry.rowsCloned ?? 0} dòng`;
+    } else {
+      mode.textContent = `${entry.columns.length} cột`;
+    }
     head.append(tbl, mode);
     box.append(head);
 
@@ -1664,6 +1827,13 @@ function renderMlResult(result) {
       const note = document.createElement('span');
       note.className = 'exec-log__note';
       note.textContent = entry.skippedReason;
+      box.append(note);
+    } else if (entry.mode === 'row_clone') {
+      const note = document.createElement('span');
+      note.className = 'exec-log__note';
+      note.textContent = entry.alreadyExists
+        ? `Cột ${entry.langCol} đã có dữ liệu cho ngôn ngữ đích nên bỏ qua nhân bản.`
+        : `Đã nhân bản ${entry.rowsCloned ?? 0} dòng qua cột ${entry.langCol}.`;
       box.append(note);
     } else {
       const colsWrap = document.createElement('div');
@@ -2583,6 +2753,51 @@ document.querySelector('#deploy-profile-delete').addEventListener('click', async
   fillDeployProfileForm(null);
 });
 
+document.querySelector('#deploy-preview-btn').addEventListener('click', async () => {
+  const projectDir = document.querySelector('#deploy-project-path').value.trim();
+  const profileId = document.querySelector('#deploy-profile-select').value || '';
+  if (!projectDir) { setDeployNotice('Vui lòng chọn dự án cần xem trước.', true); return; }
+  const previewBox = document.querySelector('#deploy-preview-box');
+  try {
+    const res = await invokeData(() => window.api.deployPreview({
+      projectDir,
+      profileId,
+      options: {
+        includeVendor: document.querySelector('#deploy-include-vendor').checked,
+        incremental: document.querySelector('#deploy-incremental').checked,
+        autoConfigEnv: document.querySelector('#deploy-auto-env').checked,
+        excludePatterns: document.querySelector('#deploy-excludes').value
+      }
+    }));
+    previewBox.hidden = false;
+    const summaryText = res.hasManifest && document.querySelector('#deploy-incremental').checked
+      ? `Tổng ${res.totalFiles} tệp (${(res.totalBytes / 1024).toFixed(1)} KB) · Cần đẩy ${res.uploadFiles} tệp thay đổi (${(res.uploadBytes / 1024).toFixed(1)} KB) · Bỏ qua ${res.skippedFiles} tệp không đổi.`
+      : `Tổng ${res.uploadFiles} tệp sẽ đẩy (${(res.uploadBytes / 1024).toFixed(1)} KB).`;
+    const sampleText = res.sampleFiles?.length
+      ? `Mẫu tệp: ${res.sampleFiles.slice(0, 8).join(', ')}${res.uploadFiles > 8 ? ', …' : ''}`
+      : 'Không có tệp nào cần đẩy.';
+    previewBox.replaceChildren(...[summaryText, sampleText].map(text => {
+      const item = document.createElement('div');
+      item.className = 'exec-log__item';
+      const span = document.createElement('span');
+      span.className = 'exec-log__note';
+      span.textContent = text;
+      item.append(span);
+      return item;
+    }));
+    setDeployNotice('');
+  } catch (error) {
+    setDeployNotice('Lỗi xem trước: ' + error.message, true);
+  }
+});
+
+document.querySelector('#deploy-abort-btn').addEventListener('click', async () => {
+  try {
+    await request(() => window.api.deployAbort());
+    setDeployNotice('Đang gửi yêu cầu hủy deploy…', false);
+  } catch {}
+});
+
 document.querySelector('#deploy-test-btn').addEventListener('click', async () => {
   const ftp = readDeployFtpForm();
   setDeployNotice('Đang kiểm tra kết nối FTP…', false);
@@ -2596,11 +2811,103 @@ document.querySelector('#deploy-test-btn').addEventListener('click', async () =>
   }
 });
 
+async function resolveRemoteDatabaseConflict(projectDir, ftp) {
+  if (!ftp.remoteDbName || !ftp.remoteDbUser) {
+    return { action: 'proceed', cleanTables: document.querySelector('#deploy-clean-db').checked };
+  }
+  setDeployNotice(`Đang kiểm tra database "${ftp.remoteDbName}" trên Host Demo…`, false);
+  let check = null;
+  try {
+    check = await window.api.deployCheckRemoteDb({
+      projectDir,
+      ftpConfig: ftp,
+      dbConfig: {
+        host: ftp.remoteDbHost,
+        port: ftp.remoteDbPort,
+        name: ftp.remoteDbName,
+        user: ftp.remoteDbUser,
+        pass: ftp.remoteDbPass
+      },
+      options: { importMode: ftp.importMode }
+    });
+  } catch {
+    return { action: 'proceed', cleanTables: document.querySelector('#deploy-clean-db').checked };
+  }
+
+  if (!check || !check.exists || !check.tableCount) {
+    return { action: 'proceed', cleanTables: document.querySelector('#deploy-clean-db').checked };
+  }
+
+  const dialog = document.querySelector('#remote-db-dup-dialog');
+  const desc = document.querySelector('#remote-db-dup-desc');
+  const newNameInput = document.querySelector('#remote-db-new-name');
+  const form = document.querySelector('#remote-db-dup-form');
+  const appendBtn = document.querySelector('#remote-db-dup-append');
+  const replaceBtn = document.querySelector('#remote-db-dup-replace');
+  const cancelBtn = document.querySelector('#remote-db-dup-cancel');
+  const closeBtn = document.querySelector('#remote-db-dup-close');
+
+  const sampleList = check.tables?.length ? ` (${check.tables.slice(0, 5).join(', ')}${check.tableCount > 5 ? ', …' : ''})` : '';
+  desc.textContent = `Database "${ftp.remoteDbName}" trên Host Demo đã có ${check.tableCount} bảng dữ liệu${sampleList}. Bạn muốn thay thế dữ liệu cũ, nạp thêm hay đổi sang database khác?`;
+  newNameInput.value = `${ftp.remoteDbName}_2`;
+
+  return new Promise(resolve => {
+    const cleanup = () => {
+      form.removeEventListener('submit', onUseOther);
+      appendBtn.removeEventListener('click', onAppend);
+      replaceBtn.removeEventListener('click', onReplace);
+      cancelBtn.removeEventListener('click', onCancel);
+      closeBtn.removeEventListener('click', onCancel);
+      dialog.removeEventListener('cancel', onDialogCancel);
+    };
+    const finish = res => {
+      cleanup();
+      if (dialog.open) dialog.close();
+      resolve(res);
+    };
+    const onUseOther = event => {
+      event.preventDefault();
+      const nextName = newNameInput.value.trim();
+      if (!nextName || nextName === ftp.remoteDbName) {
+        newNameInput.focus();
+        return;
+      }
+      finish({ action: 'other', dbName: nextName, cleanTables: false });
+    };
+    const onAppend = () => finish({ action: 'append', cleanTables: false });
+    const onReplace = () => finish({ action: 'replace', cleanTables: true });
+    const onCancel = () => finish({ action: 'cancel' });
+    const onDialogCancel = event => { event.preventDefault(); finish({ action: 'cancel' }); };
+
+    form.addEventListener('submit', onUseOther);
+    appendBtn.addEventListener('click', onAppend);
+    replaceBtn.addEventListener('click', onReplace);
+    cancelBtn.addEventListener('click', onCancel);
+    closeBtn.addEventListener('click', onCancel);
+    dialog.addEventListener('cancel', onDialogCancel);
+    dialog.showModal();
+  });
+}
+
 document.querySelector('#deploy-run-btn').addEventListener('click', async () => {
   const projectDir = document.querySelector('#deploy-project-path').value.trim();
   const ftp = readDeployFtpForm();
   if (!projectDir) { setDeployNotice('Vui lòng chọn dự án cần đẩy lên host.', true); return; }
   if (!ftp.host || !ftp.user) { setDeployNotice('Vui lòng nhập đầy đủ FTP Host và FTP User.', true); return; }
+
+  const exportDb = document.querySelector('#deploy-export-db').checked;
+  const autoImportDb = document.querySelector('#deploy-auto-import-db').checked;
+  let cleanTables = document.querySelector('#deploy-clean-db').checked;
+  if (exportDb && autoImportDb && !cleanTables && document.querySelector('#deploy-local-db').value) {
+    const dbChoice = await resolveRemoteDatabaseConflict(projectDir, ftp);
+    if (dbChoice.action === 'cancel') { setDeployNotice('Đã hủy deploy.', false); return; }
+    if (dbChoice.action === 'other') {
+      ftp.remoteDbName = dbChoice.dbName;
+      document.querySelector('#deploy-db-name').value = dbChoice.dbName;
+    }
+    cleanTables = Boolean(dbChoice.cleanTables);
+    document.querySelector('#deploy-clean-db').checked = cleanTables;
+  }
 
   const progressBox = document.querySelector('#deploy-progress');
   const progressBar = document.querySelector('#deploy-progress-bar');
@@ -2612,12 +2919,16 @@ document.querySelector('#deploy-run-btn').addEventListener('click', async () => 
 
   const runBtn = document.querySelector('#deploy-run-btn');
   const syncDbBtn = document.querySelector('#deploy-sync-db-btn');
+  const abortBtn = document.querySelector('#deploy-abort-btn');
+  const profileId = document.querySelector('#deploy-profile-select').value || '';
   runBtn.disabled = true;
   syncDbBtn.disabled = true;
+  abortBtn.hidden = false;
 
   try {
     const res = await invokeData(() => window.api.deployRun({
       projectDir,
+      profileId,
       ftpConfig: ftp,
       dbConfig: {
         host: ftp.remoteDbHost,
@@ -2627,14 +2938,18 @@ document.querySelector('#deploy-run-btn').addEventListener('click', async () => 
         pass: ftp.remoteDbPass
       },
       options: {
-        exportDb: document.querySelector('#deploy-export-db').checked,
-        autoImportDb: document.querySelector('#deploy-auto-import-db').checked,
-        cleanTables: document.querySelector('#deploy-clean-db').checked,
+        exportDb,
+        autoImportDb,
+        cleanTables,
         importMode: ftp.importMode,
         localDbName: document.querySelector('#deploy-local-db').value,
         uploadSql: true,
         autoConfigEnv: document.querySelector('#deploy-auto-env').checked,
-        includeVendor: document.querySelector('#deploy-include-vendor').checked
+        includeVendor: document.querySelector('#deploy-include-vendor').checked,
+        incremental: document.querySelector('#deploy-incremental').checked,
+        zipDeploy: document.querySelector('#deploy-zip-mode').checked,
+        excludePatterns: document.querySelector('#deploy-excludes').value,
+        concurrency: Number(document.querySelector('#deploy-concurrency').value) || 1
       }
     }));
 
@@ -2649,8 +2964,9 @@ document.querySelector('#deploy-run-btn').addEventListener('click', async () => 
       ? `Đã nhập SQL vào DB Host (${res.dbImportResult.method}): ${res.dbImportResult.statements ? res.dbImportResult.statements + ' câu lệnh' : 'hoàn tất'}${res.dbImportResult.droppedTables ? ', đã xóa ' + res.dbImportResult.droppedTables + ' bảng cũ' : ''}.`
       : '';
 
+    const skippedNote = res.skippedFiles ? ` (bỏ qua ${res.skippedFiles} tệp không đổi)` : '';
     const lines = [
-      `Đã đẩy thành công ${res.uploadedFiles}/${res.totalFiles} tệp (${(res.totalBytes / 1024).toFixed(1)} KB) trong ${(res.durationMs / 1000).toFixed(1)}s.`,
+      `Đã đẩy thành công ${res.uploadedFiles}/${res.totalFiles} tệp${skippedNote} (${((res.uploadedBytes ?? res.totalBytes) / 1024).toFixed(1)} KB) trong ${(res.durationMs / 1000).toFixed(1)}s.`,
       res.exportedSqlFile ? `File SQL export local: ${res.exportedSqlFile}` : 'Không export database.',
       importLine,
       res.remoteSqlPath ? `File SQL đã đẩy lên host: ${res.remoteSqlPath}` : ''
@@ -2674,6 +2990,7 @@ document.querySelector('#deploy-run-btn').addEventListener('click', async () => 
   } finally {
     runBtn.disabled = false;
     syncDbBtn.disabled = false;
+    abortBtn.hidden = true;
   }
 });
 
@@ -2683,6 +3000,18 @@ document.querySelector('#deploy-sync-db-btn').addEventListener('click', async ()
   const ftp = readDeployFtpForm();
   if (!localDbName) { setDeployNotice('Vui lòng chọn Database Local cần xuất.', true); return; }
   if (!ftp.remoteDbName || !ftp.remoteDbUser) { setDeployNotice('Vui lòng nhập đầy đủ DB Name và DB User của Host Demo.', true); return; }
+
+  let cleanTables = document.querySelector('#deploy-clean-db').checked;
+  if (!cleanTables) {
+    const dbChoice = await resolveRemoteDatabaseConflict(projectDir, ftp);
+    if (dbChoice.action === 'cancel') { setDeployNotice('Đã hủy đồng bộ DB.', false); return; }
+    if (dbChoice.action === 'other') {
+      ftp.remoteDbName = dbChoice.dbName;
+      document.querySelector('#deploy-db-name').value = dbChoice.dbName;
+    }
+    cleanTables = Boolean(dbChoice.cleanTables);
+    document.querySelector('#deploy-clean-db').checked = cleanTables;
+  }
 
   const progressBox = document.querySelector('#deploy-progress');
   const progressBar = document.querySelector('#deploy-progress-bar');
@@ -2710,7 +3039,7 @@ document.querySelector('#deploy-sync-db-btn').addEventListener('click', async ()
       },
       options: {
         localDbName,
-        cleanTables: document.querySelector('#deploy-clean-db').checked,
+        cleanTables,
         importMode: ftp.importMode
       }
     }));
@@ -2760,4 +3089,221 @@ window.api.onDeployProgress(progress => {
   box.hidden = false;
   if (typeof progress.percent === 'number') bar.value = progress.percent;
   if (progress.message) label.textContent = progress.message;
+});
+
+const remoteBrowserState = {
+  cwd: '/public_html',
+  createKind: 'dir'
+};
+
+function joinRemotePosix(base, name) {
+  const cleanBase = (base || '/').replace(/\/+$/, '') || '/';
+  return cleanBase === '/' ? `/${name}` : `${cleanBase}/${name}`;
+}
+
+function parentRemotePosix(dir) {
+  const clean = (dir || '/').replace(/\/+$/, '') || '/';
+  if (clean === '/') return '/';
+  const idx = clean.lastIndexOf('/');
+  return idx <= 0 ? '/' : clean.slice(0, idx);
+}
+
+async function loadRemoteDirectory(targetDir) {
+  const ftp = readDeployFtpForm();
+  if (!ftp.host || !ftp.user) {
+    setDeployNotice('Vui lòng nhập đầy đủ FTP Host và FTP User trước khi duyệt host.', true);
+    return;
+  }
+  const browser = document.querySelector('#deploy-remote-browser');
+  const tbody = document.querySelector('#deploy-remote-tbody');
+  const cwdInput = document.querySelector('#deploy-remote-cwd');
+  browser.hidden = false;
+  setDeployNotice(`Đang tải thư mục ${targetDir}…`, false);
+
+  try {
+    const res = await invokeData(() => window.api.deployRemoteList(ftp, targetDir));
+    remoteBrowserState.cwd = res.currentPath || targetDir;
+    cwdInput.value = remoteBrowserState.cwd;
+    setDeployNotice('');
+
+    if (!res.entries?.length) {
+      const tr = document.createElement('tr');
+      tr.className = 'data-table__row';
+      const td = document.createElement('td');
+      td.className = 'data-table__cell';
+      td.colSpan = 4;
+      td.textContent = 'Thư mục trống.';
+      tr.append(td);
+      tbody.replaceChildren(tr);
+      return;
+    }
+
+    const rows = res.entries.map(entry => {
+      const tr = document.createElement('tr');
+      tr.className = 'data-table__row';
+      const fullPath = joinRemotePosix(remoteBrowserState.cwd, entry.name);
+
+      const nameTd = document.createElement('td');
+      nameTd.className = 'data-table__cell';
+      const nameBtn = document.createElement('button');
+      nameBtn.type = 'button';
+      nameBtn.className = 'button button--quiet button--compact';
+      nameBtn.textContent = `${entry.isDirectory ? '📁' : '📄'} ${entry.name}`;
+      if (entry.isDirectory) {
+        nameBtn.addEventListener('click', () => loadRemoteDirectory(fullPath));
+      }
+      nameTd.append(nameBtn);
+
+      const sizeTd = document.createElement('td');
+      sizeTd.className = 'data-table__cell';
+      sizeTd.textContent = entry.isDirectory ? '—' : `${(entry.size / 1024).toFixed(1)} KB`;
+
+      const dateTd = document.createElement('td');
+      dateTd.className = 'data-table__cell';
+      dateTd.textContent = entry.modified || '—';
+
+      const actTd = document.createElement('td');
+      actTd.className = 'data-table__cell';
+      const actWrap = document.createElement('div');
+      actWrap.className = 'inline-create';
+
+      if (entry.isDirectory) {
+        const useBtn = document.createElement('button');
+        useBtn.type = 'button';
+        useBtn.className = 'button button--compact';
+        useBtn.textContent = 'Chọn đích';
+        useBtn.addEventListener('click', () => {
+          document.querySelector('#deploy-remote-path').value = fullPath;
+          setDeployNotice(`Đã chọn thư mục upload: ${fullPath}`, false);
+        });
+        actWrap.append(useBtn);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'button button--compact button--danger';
+      delBtn.textContent = 'Xóa';
+      delBtn.addEventListener('click', async () => {
+        try {
+          await invokeData(() => window.api.deployRemoteDelete(ftp, fullPath, entry.isDirectory));
+          setDeployNotice(`Đã xóa ${fullPath}`, false);
+          await loadRemoteDirectory(remoteBrowserState.cwd);
+        } catch (error) {
+          setDeployNotice('Không xóa được (thư mục phải rỗng nếu là folder): ' + error.message, true);
+        }
+      });
+      actWrap.append(delBtn);
+      actTd.append(actWrap);
+
+      tr.append(nameTd, sizeTd, dateTd, actTd);
+      return tr;
+    });
+    tbody.replaceChildren(...rows);
+  } catch (error) {
+    setDeployNotice('Lỗi duyệt thư mục FTP: ' + error.message, true);
+  }
+}
+
+document.querySelector('#deploy-browse-remote-btn').addEventListener('click', () => {
+  const startPath = document.querySelector('#deploy-remote-path').value.trim() || '/public_html';
+  loadRemoteDirectory(startPath);
+});
+
+document.querySelector('#deploy-scan-domains-btn').addEventListener('click', async () => {
+  const ftp = readDeployFtpForm();
+  if (!ftp.host || !ftp.user) {
+    setDeployNotice('Vui lòng nhập FTP Host và FTP User trước khi quét domain.', true);
+    return;
+  }
+  const browser = document.querySelector('#deploy-remote-browser');
+  const chipsWrap = document.querySelector('#deploy-domain-chips');
+  browser.hidden = false;
+  setDeployNotice('Đang quét danh sách domain & thư mục web trên host…', false);
+  try {
+    const targets = await invokeData(() => window.api.deployRemoteScanDomains(ftp)) || [];
+    if (!targets.length) {
+      chipsWrap.hidden = true;
+      setDeployNotice('Không tìm thấy thư mục domain nào, hãy dùng trình duyệt FTP bên dưới để chọn thư mục.', false);
+      await loadRemoteDirectory('/');
+      return;
+    }
+    chipsWrap.hidden = false;
+    const nodes = targets.map(t => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip';
+      btn.textContent = `${t.label} (${t.path})`;
+      btn.addEventListener('click', async () => {
+        document.querySelector('#deploy-remote-path').value = t.path;
+        if (t.suggestedUrl) {
+          document.querySelector('#deploy-demo-url').value = t.suggestedUrl;
+        }
+        setDeployNotice(`Đã chọn đích upload: ${t.path}`, false);
+        await loadRemoteDirectory(t.path);
+      });
+      return btn;
+    });
+    chipsWrap.replaceChildren(...nodes);
+    setDeployNotice(`Tìm thấy ${targets.length} thư mục/domain có thể chọn làm đích upload.`, false);
+    await loadRemoteDirectory(targets[0].path);
+  } catch (error) {
+    setDeployNotice('Lỗi quét domain: ' + error.message, true);
+  }
+});
+
+document.querySelector('#deploy-remote-up').addEventListener('click', () => {
+  loadRemoteDirectory(parentRemotePosix(remoteBrowserState.cwd));
+});
+document.querySelector('#deploy-remote-pub').addEventListener('click', () => {
+  loadRemoteDirectory('/public_html');
+});
+document.querySelector('#deploy-remote-refresh').addEventListener('click', () => {
+  loadRemoteDirectory(remoteBrowserState.cwd);
+});
+document.querySelector('#deploy-remote-go').addEventListener('click', () => {
+  loadRemoteDirectory(document.querySelector('#deploy-remote-cwd').value.trim() || '/');
+});
+document.querySelector('#deploy-remote-cwd').addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    loadRemoteDirectory(event.target.value.trim() || '/');
+  }
+});
+document.querySelector('#deploy-remote-use-cwd').addEventListener('click', () => {
+  document.querySelector('#deploy-remote-path').value = remoteBrowserState.cwd;
+  setDeployNotice(`Đã chọn thư mục upload: ${remoteBrowserState.cwd}`, false);
+});
+
+function openRemoteCreateBox(kind) {
+  remoteBrowserState.createKind = kind;
+  const box = document.querySelector('#deploy-remote-create-box');
+  const input = document.querySelector('#deploy-remote-create-name');
+  box.hidden = false;
+  input.value = '';
+  input.placeholder = kind === 'dir' ? 'Nhập tên thư mục mới (vd: demo)…' : 'Nhập tên tệp mới (vd: test.php, .htaccess)…';
+  input.focus();
+}
+
+document.querySelector('#deploy-remote-mkdir-btn').addEventListener('click', () => openRemoteCreateBox('dir'));
+document.querySelector('#deploy-remote-mkfile-btn').addEventListener('click', () => openRemoteCreateBox('file'));
+document.querySelector('#deploy-remote-create-cancel').addEventListener('click', () => {
+  document.querySelector('#deploy-remote-create-box').hidden = true;
+});
+document.querySelector('#deploy-remote-create-confirm').addEventListener('click', async () => {
+  const ftp = readDeployFtpForm();
+  const name = document.querySelector('#deploy-remote-create-name').value.trim();
+  if (!name) return;
+  try {
+    if (remoteBrowserState.createKind === 'dir') {
+      await invokeData(() => window.api.deployRemoteMkdir(ftp, remoteBrowserState.cwd, name));
+      setDeployNotice(`Đã tạo thư mục "${name}" trong ${remoteBrowserState.cwd}.`, false);
+    } else {
+      await invokeData(() => window.api.deployRemoteMkfile(ftp, remoteBrowserState.cwd, name, ''));
+      setDeployNotice(`Đã tạo tệp "${name}" trong ${remoteBrowserState.cwd}.`, false);
+    }
+    document.querySelector('#deploy-remote-create-box').hidden = true;
+    await loadRemoteDirectory(remoteBrowserState.cwd);
+  } catch (error) {
+    setDeployNotice('Lỗi tạo mới trên host: ' + error.message, true);
+  }
 });

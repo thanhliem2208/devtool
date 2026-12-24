@@ -1,5 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
+
+const VIP_OFFLINE_SECRET = 'mystack-internal-vip-2026-secret';
 
 const defaults = {
   apachePort: 80,
@@ -13,8 +16,115 @@ const defaults = {
   autostart: ['mariadb', 'apache'],
   closeToTray: true,
   startMinimized: false,
-  launchAtLogin: false
+  launchAtLogin: false,
+  vipKey: '',
+  vipVerifyUrl: ''
 };
+
+function hashVipKey(key) {
+  return crypto.createHash('sha256').update(String(key || '').trim()).digest('hex');
+}
+
+function generateOfflineVipKey(id = 'INTERNAL') {
+  const cleanId = String(id || 'INTERNAL').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (cleanId.length < 2 || cleanId.length > 16) {
+    throw new Error('ID key nội bộ phải từ 2 đến 16 ký tự chữ/số (A-Z, 0-9).');
+  }
+  const sig = crypto.createHmac('sha256', VIP_OFFLINE_SECRET).update(cleanId).digest('hex').slice(0, 12).toUpperCase();
+  return `MYSTACK-${cleanId}-${sig}`;
+}
+
+function isValidOfflineVipKey(key) {
+  if (typeof key !== 'string') return false;
+  const trimmed = key.trim().toUpperCase();
+  const match = trimmed.match(/^MYSTACK-([A-Z0-9]{2,16})-([A-F0-9]{12})$/);
+  if (!match) return false;
+  const expected = crypto.createHmac('sha256', VIP_OFFLINE_SECRET).update(match[1]).digest('hex').slice(0, 12).toUpperCase();
+  const a = Buffer.from(match[2], 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function isValidVipKey(key) {
+  return isValidOfflineVipKey(key);
+}
+
+function loadVipCache(file) {
+  if (!file || !fs.existsSync(file)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveVipCache(file, cache) {
+  if (!file) return null;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(cache, null, 2)}\n`, 'utf8');
+  return cache;
+}
+
+function isOnlineCacheValid(vipKey, cache) {
+  if (!vipKey || !cache || cache.valid !== true) return false;
+  if (cache.keyHash !== hashVipKey(vipKey)) return false;
+  if (cache.expiresAt) {
+    const exp = Date.parse(cache.expiresAt);
+    if (!Number.isNaN(exp) && exp <= Date.now()) return false;
+  }
+  return true;
+}
+
+async function verifyOnlineVipKey(key, verifyUrl, cacheFile = '') {
+  const trimmedKey = String(key || '').trim();
+  const cleanUrl = String(verifyUrl || '').trim();
+  if (!trimmedKey) throw new Error('Vui lòng nhập Key VIP.');
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    throw new Error('URL xác thực Key VIP online phải bắt đầu bằng http:// hoặc https://');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(cleanUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: trimmedKey, app: 'mystack', platform: process.platform }),
+      signal: controller.signal
+    });
+    const raw = await res.text();
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch {}
+    const valid = Boolean(res.ok && parsed && (parsed.valid === true || parsed.ok === true));
+    if (!valid) {
+      throw new Error(parsed?.error || parsed?.message || `Key VIP không hợp lệ (HTTP ${res.status}).`);
+    }
+    const cache = {
+      valid: true,
+      mode: 'online',
+      keyHash: hashVipKey(trimmedKey),
+      plan: parsed.plan || 'vip',
+      expiresAt: parsed.expiresAt || null,
+      checkedAt: new Date().toISOString()
+    };
+    if (cacheFile) saveVipCache(cacheFile, cache);
+    return cache;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function getVipStatus(settings, vipCache = null) {
+  const key = String(settings?.vipKey || '').trim();
+  if (!key) return { active: false, mode: 'none' };
+  if (isValidOfflineVipKey(key)) return { active: true, mode: 'offline' };
+  if (isOnlineCacheValid(key, vipCache)) return { active: true, mode: 'online', expiresAt: vipCache.expiresAt || null };
+  return { active: false, mode: 'invalid' };
+}
+
+function hasVipAccess(settings, vipCache = null) {
+  return getVipStatus(settings, vipCache).active;
+}
 
 function validate(settings) {
   if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('Settings must be an object');
@@ -30,6 +140,9 @@ function validate(settings) {
   if (typeof settings.mysqlVersion !== 'string' || settings.mysqlVersion.includes('..') || !/^[a-zA-Z0-9._-]+$/.test(settings.mysqlVersion)) throw new Error('Phiên bản MySQL không hợp lệ');
   if (typeof settings.httpsAllSites !== 'boolean') throw new Error('httpsAllSites must be a boolean');
   for (const key of ['closeToTray', 'startMinimized', 'launchAtLogin']) if (typeof settings[key] !== 'boolean') throw new Error(`${key} must be a boolean`);
+  if (typeof settings.vipKey !== 'string' || settings.vipKey.length > 128) throw new Error('Key VIP không hợp lệ');
+  if (typeof settings.vipVerifyUrl !== 'string' || settings.vipVerifyUrl.length > 512) throw new Error('URL xác thực Key VIP không hợp lệ');
+  if (settings.vipVerifyUrl.trim() && !/^https?:\/\//i.test(settings.vipVerifyUrl.trim())) throw new Error('URL xác thực Key VIP phải bắt đầu bằng http:// hoặc https://');
   return settings;
 }
 
@@ -46,4 +159,17 @@ function save(file, value) {
   return result;
 }
 
-module.exports = { defaults, validate, load, save };
+module.exports = {
+  defaults,
+  validate,
+  load,
+  save,
+  generateOfflineVipKey,
+  isValidOfflineVipKey,
+  isValidVipKey,
+  loadVipCache,
+  saveVipCache,
+  verifyOnlineVipKey,
+  getVipStatus,
+  hasVipAccess
+};

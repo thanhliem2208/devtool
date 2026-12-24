@@ -451,7 +451,7 @@
           <div class="form-options">
             <label class="check-item" for="https-all-sites">
               <input class="check-item__input" id="https-all-sites" name="httpsAllSites" type="checkbox">
-              <span class="check-item__label">Bật HTTPS cho tất cả site</span>
+              <span class="check-item__label">Bật HTTPS tất cả site</span>
             </label>
             <label class="check-item" for="launch-at-login">
               <input class="check-item__input" id="launch-at-login" name="launchAtLogin" type="checkbox">
@@ -459,7 +459,7 @@
             </label>
             <label class="check-item" for="close-to-tray">
               <input class="check-item__input" id="close-to-tray" name="closeToTray" type="checkbox">
-              <span class="check-item__label">Thu nhỏ xuống khay khi đóng cửa sổ</span>
+              <span class="check-item__label">Thu nhỏ xuống khay</span>
             </label>
             <label class="check-item" for="start-minimized">
               <input class="check-item__input" id="start-minimized" name="startMinimized" type="checkbox">
@@ -470,6 +470,20 @@
           <div class="form-group">
             <span class="form-field__label">Tự chạy khi mở MyStack</span>
             <div class="chip-group" id="autostart-list"></div>
+          </div>
+
+          <div class="form-group">
+            <div class="inline-create">
+              <label class="form-field" for="vip-key">
+                <span class="form-field__label">Key VIP</span>
+                <input class="field" id="vip-key" name="vipKey" type="password" maxlength="128" autocomplete="off" placeholder="Nhập Key VIP…">
+              </label>
+              <span class="status status--stopped" id="vip-status-badge">Chưa kích hoạt</span>
+            </div>
+            <label class="form-field" for="vip-verify-url">
+              <span class="form-field__label">License API URL (tùy chọn)</span>
+              <input class="field" id="vip-verify-url" name="vipVerifyUrl" type="url" maxlength="512" placeholder="https://license.domain.com/api/verify">
+            </label>
           </div>
 
           <footer class="panel__footer">
@@ -730,13 +744,15 @@
     <section class="tab-view" id="view-deploy" aria-labelledby="title-deploy" hidden>
       <header class="page-header">
         <div class="page-header__heading">
-          <h1 class="page-header__title" id="title-deploy">Deploy Host Demo (FTP)</h1>
-          <p class="page-header__desc">Tự động export database, cấu hình .env cho host demo (giữ nguyên local) và đẩy mã nguồn qua FTP/FTPS.</p>
+          <h1 class="page-header__title" id="title-deploy">Deploy FTP</h1>
+          <p class="page-header__desc">Đẩy mã nguồn và DB lên host qua FTP/FTPS.</p>
         </div>
         <div class="page-header__actions">
-          <button class="button" id="deploy-test-btn" type="button">Kiểm tra FTP</button>
-          <button class="button" id="deploy-sync-db-btn" type="button">Chỉ xuất &amp; nhập DB lên Host</button>
-          <button class="button button--primary" id="deploy-run-btn" type="button">Đẩy lên Host Demo</button>
+          <button class="button" id="deploy-preview-btn" type="button">Xem trước</button>
+          <button class="button" id="deploy-test-btn" type="button">Test FTP</button>
+          <button class="button" id="deploy-sync-db-btn" type="button">Đồng bộ DB</button>
+          <button class="button button--danger" id="deploy-abort-btn" type="button" hidden>Hủy</button>
+          <button class="button button--primary" id="deploy-run-btn" type="button">Deploy ngay</button>
         </div>
       </header>
 
@@ -751,7 +767,7 @@
         <section class="panel" aria-labelledby="deploy-project-title">
           <header class="panel__header">
             <div class="panel__heading">
-              <h2 class="panel__title" id="deploy-project-title">1. Chọn dự án &amp; dữ liệu (Export Data)</h2>
+              <h2 class="panel__title" id="deploy-project-title">1. Dự án &amp; Dữ liệu</h2>
               <span class="status status--installed" id="deploy-env-badge">Chưa chọn</span>
             </div>
           </header>
@@ -759,58 +775,91 @@
           <div class="multilang-panel-body">
             <div class="deploy-grid-2">
               <div class="form-field">
-                <label class="form-field__label" for="deploy-site-select">Dự án (Sites trong www)</label>
+                <label class="form-field__label" for="deploy-site-select">Dự án (www)</label>
                 <div class="inline-create">
                   <select class="field deploy-site-select" id="deploy-site-select"></select>
-                  <button class="button deploy-pick-btn" id="deploy-pick-folder" type="button">Chọn thư mục khác…</button>
+                  <button class="button deploy-pick-btn" id="deploy-pick-folder" type="button">Chọn thư mục…</button>
                 </div>
               </div>
 
               <label class="form-field" for="deploy-local-db">
-                <span class="form-field__label">Database Local cần Export (.sql)</span>
+                <span class="form-field__label">Database Local</span>
                 <select class="field" id="deploy-local-db"></select>
               </label>
             </div>
 
-            <label class="form-field" for="deploy-project-path">
-              <span class="form-field__label">Đường dẫn mã nguồn sẽ đẩy lên host</span>
-              <input class="field" id="deploy-project-path" type="text" readonly>
-            </label>
-
             <div class="deploy-checks">
               <label class="check-item" for="deploy-export-db">
                 <input class="check-item__input" id="deploy-export-db" type="checkbox" checked>
-                <span class="check-item__label">Tự động export Database local (.sql)</span>
+                <span class="check-item__label">Export DB (.sql)</span>
               </label>
               <label class="check-item" for="deploy-auto-import-db">
                 <input class="check-item__input" id="deploy-auto-import-db" type="checkbox" checked>
-                <span class="check-item__label">Tự động nhập SQL vừa xuất vào Database trên Host Demo</span>
-              </label>
-              <label class="check-item" for="deploy-clean-db">
-                <input class="check-item__input" id="deploy-clean-db" type="checkbox">
-                <span class="check-item__label">Xóa toàn bộ bảng cũ trên Host trước khi nhập SQL (Clean Import)</span>
+                <span class="check-item__label">Tự nhập SQL lên Host</span>
               </label>
               <label class="check-item" for="deploy-auto-env">
                 <input class="check-item__input" id="deploy-auto-env" type="checkbox" checked>
-                <span class="check-item__label">Tự động cấu hình .env (DB &amp; APP_URL) cho Host Demo khi đẩy (giữ nguyên local)</span>
-              </label>
-              <label class="check-item" for="deploy-include-vendor">
-                <input class="check-item__input" id="deploy-include-vendor" type="checkbox">
-                <span class="check-item__label">Đẩy kèm thư mục vendor/ (bỏ chọn nếu host đã có hoặc chạy Composer)</span>
+                <span class="check-item__label">Tự sửa .env</span>
               </label>
             </div>
+
+            <details class="scaffold-advanced">
+              <summary class="scaffold-advanced__summary">Tùy chọn nâng cao (ZIP, Incremental, Exclude, vendor)</summary>
+              <div class="scaffold-advanced__body">
+                <label class="form-field" for="deploy-project-path">
+                  <span class="form-field__label">Thư mục nguồn</span>
+                  <input class="field" id="deploy-project-path" type="text" readonly>
+                </label>
+                <div class="deploy-checks">
+                  <label class="check-item" for="deploy-clean-db">
+                    <input class="check-item__input" id="deploy-clean-db" type="checkbox">
+                    <span class="check-item__label">Xóa bảng cũ</span>
+                  </label>
+                  <label class="check-item" for="deploy-include-vendor">
+                    <input class="check-item__input" id="deploy-include-vendor" type="checkbox">
+                    <span class="check-item__label">Kèm vendor/</span>
+                  </label>
+                  <label class="check-item" for="deploy-incremental">
+                    <input class="check-item__input" id="deploy-incremental" type="checkbox" checked>
+                    <span class="check-item__label">Chỉ đẩy file đổi</span>
+                  </label>
+                  <label class="check-item" for="deploy-zip-mode">
+                    <input class="check-item__input" id="deploy-zip-mode" type="checkbox">
+                    <span class="check-item__label">Nén ZIP</span>
+                  </label>
+                </div>
+                <div class="deploy-grid-2">
+                  <label class="form-field" for="deploy-excludes">
+                    <span class="form-field__label">Loại trừ thêm</span>
+                    <input class="field" id="deploy-excludes" type="text" placeholder="public/upload/*, *.zip">
+                  </label>
+                  <label class="form-field" for="deploy-concurrency">
+                    <span class="form-field__label">Luồng upload</span>
+                    <select class="field" id="deploy-concurrency">
+                      <option class="field__option" value="1">1 luồng</option>
+                      <option class="field__option" value="2">2 luồng</option>
+                      <option class="field__option" value="3">3 luồng</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </details>
+
+            <div class="exec-log" id="deploy-preview-box" hidden></div>
           </div>
         </section>
 
         <section class="panel" aria-labelledby="deploy-host-title">
           <header class="panel__header">
             <div class="panel__heading">
-              <h2 class="panel__title" id="deploy-host-title">2. Cấu hình FTP &amp; Database Host Demo</h2>
+              <h2 class="panel__title" id="deploy-host-title">2. Cấu hình Host &amp; FTP</h2>
             </div>
             <div class="panel__controls">
               <select class="field field--compact" id="deploy-profile-select" aria-label="Chọn hồ sơ host đã lưu"></select>
               <button class="button button--compact" id="deploy-profile-save" type="button">Lưu hồ sơ</button>
               <button class="button button--compact button--danger" id="deploy-profile-delete" type="button">Xóa</button>
+              <button class="button button--compact" id="deploy-scan-domains-btn" type="button">Quét Domain</button>
+              <button class="button button--compact button--primary" id="deploy-browse-remote-btn" type="button">Duyệt Host</button>
             </div>
           </header>
 
@@ -856,38 +905,84 @@
               </label>
             </div>
 
-            <div class="deploy-grid-4">
-              <label class="form-field" for="deploy-db-host">
-                <span class="form-field__label">DB Host (Demo)</span>
-                <input class="field" id="deploy-db-host" type="text" value="localhost" placeholder="localhost">
-              </label>
-              <label class="form-field" for="deploy-db-name">
-                <span class="form-field__label">DB Name (Demo)</span>
-                <input class="field" id="deploy-db-name" type="text" placeholder="demo_dbname">
-              </label>
-              <label class="form-field" for="deploy-db-user">
-                <span class="form-field__label">DB User (Demo)</span>
-                <input class="field" id="deploy-db-user" type="text" placeholder="demo_dbuser">
-              </label>
-              <label class="form-field" for="deploy-db-pass">
-                <span class="form-field__label">DB Password (Demo)</span>
-                <input class="field" id="deploy-db-pass" type="password" placeholder="••••••••">
-              </label>
-            </div>
+            <details class="scaffold-advanced">
+              <summary class="scaffold-advanced__summary">Database Host (DB Name, User, Pass)</summary>
+              <div class="scaffold-advanced__body">
+                <div class="deploy-grid-4">
+                  <label class="form-field" for="deploy-db-host">
+                    <span class="form-field__label">DB Host</span>
+                    <input class="field" id="deploy-db-host" type="text" value="localhost" placeholder="localhost">
+                  </label>
+                  <label class="form-field" for="deploy-db-name">
+                    <span class="form-field__label">DB Name</span>
+                    <input class="field" id="deploy-db-name" type="text" placeholder="demo_dbname">
+                  </label>
+                  <label class="form-field" for="deploy-db-user">
+                    <span class="form-field__label">DB User</span>
+                    <input class="field" id="deploy-db-user" type="text" placeholder="demo_dbuser">
+                  </label>
+                  <label class="form-field" for="deploy-db-pass">
+                    <span class="form-field__label">DB Password</span>
+                    <input class="field" id="deploy-db-pass" type="password" placeholder="••••••••">
+                  </label>
+                </div>
 
-            <div class="deploy-grid-2">
-              <label class="form-field" for="deploy-db-port">
-                <span class="form-field__label">DB Port (Demo)</span>
-                <input class="field" id="deploy-db-port" type="number" min="1" max="65535" value="3306">
-              </label>
-              <label class="form-field" for="deploy-import-mode">
-                <span class="form-field__label">Phương thức nhập SQL lên Host</span>
-                <select class="field" id="deploy-import-mode">
-                  <option class="field__option" value="auto">Tự động (Ưu tiên PHP Bridge qua URL Demo)</option>
-                  <option class="field__option" value="php_bridge">PHP Bridge qua FTP + URL Demo (Shared Host)</option>
-                  <option class="field__option" value="direct_mysql">Kết nối trực tiếp Remote MySQL</option>
-                </select>
-              </label>
+                <div class="deploy-grid-2">
+                  <label class="form-field" for="deploy-db-port">
+                    <span class="form-field__label">DB Port</span>
+                    <input class="field" id="deploy-db-port" type="number" min="1" max="65535" value="3306">
+                  </label>
+                  <label class="form-field" for="deploy-import-mode">
+                    <span class="form-field__label">Cách nhập SQL</span>
+                    <select class="field" id="deploy-import-mode">
+                      <option class="field__option" value="auto">Tự động (PHP Bridge)</option>
+                      <option class="field__option" value="php_bridge">PHP Bridge</option>
+                      <option class="field__option" value="direct_mysql">MySQL trực tiếp</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </details>
+
+            <div class="panel" id="deploy-remote-browser" hidden>
+              <header class="panel__header">
+                <div class="panel__heading">
+                  <h3 class="panel__title">Trình duyệt tệp &amp; Domain trên Host (FTP)</h3>
+                </div>
+                <div class="panel__controls">
+                  <button class="button button--compact" id="deploy-remote-up" type="button">.. Lên</button>
+                  <button class="button button--compact" id="deploy-remote-pub" type="button">/public_html</button>
+                  <button class="button button--compact" id="deploy-remote-refresh" type="button">Làm mới</button>
+                  <button class="button button--compact" id="deploy-remote-mkdir-btn" type="button">+ Thư mục</button>
+                  <button class="button button--compact" id="deploy-remote-mkfile-btn" type="button">+ Tệp</button>
+                  <button class="button button--compact button--primary" id="deploy-remote-use-cwd" type="button">Chọn thư mục này</button>
+                </div>
+              </header>
+              <div class="multilang-panel-body">
+                <div class="chip-group" id="deploy-domain-chips" hidden></div>
+                <div class="inline-create">
+                  <input class="field" id="deploy-remote-cwd" type="text" value="/public_html" aria-label="Đường dẫn hiện tại trên host">
+                  <button class="button button--compact" id="deploy-remote-go" type="button">Đi tới</button>
+                </div>
+                <div class="inline-create" id="deploy-remote-create-box" hidden>
+                  <input class="field" id="deploy-remote-create-name" type="text" placeholder="Nhập tên thư mục hoặc tệp…">
+                  <button class="button button--compact button--primary" id="deploy-remote-create-confirm" type="button">Tạo</button>
+                  <button class="button button--compact" id="deploy-remote-create-cancel" type="button">Hủy</button>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead class="data-table__head">
+                      <tr class="data-table__row">
+                        <th class="data-table__header">Tên</th>
+                        <th class="data-table__header">Kích thước</th>
+                        <th class="data-table__header">Ngày sửa</th>
+                        <th class="data-table__header">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody class="data-table__body" id="deploy-remote-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -1180,6 +1275,50 @@
       <footer class="modal__actions">
         <button class="button button--quiet" id="drop-db-close" type="button">Hủy</button>
         <button class="button button--danger" type="submit">Xóa database</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="db-duplicate-dialog" aria-labelledby="db-dup-title">
+    <form class="modal__box" id="db-dup-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="db-dup-title">Database đã tồn tại</h2>
+        <button class="button button--quiet button--compact" id="db-dup-close" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <div class="scaffold-advanced__body">
+        <p class="item-name__sub" id="db-dup-desc"></p>
+        <label class="form-field" for="db-dup-new-name">
+          <span class="form-field__label">Tên database khác (nếu muốn tạo mới không trùng)</span>
+          <input class="field" id="db-dup-new-name" type="text" pattern="[A-Za-z0-9_-]{1,64}" maxlength="64" autocomplete="off">
+        </label>
+      </div>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="db-dup-cancel" type="button">Hủy</button>
+        <button class="button button--danger" id="db-dup-replace" type="button">Thay DB này</button>
+        <button class="button" id="db-dup-replace-sql" type="button">Thay &amp; nạp .sql</button>
+        <button class="button button--primary" id="db-dup-other" type="submit">Tạo DB mới</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="remote-db-dup-dialog" aria-labelledby="remote-db-dup-title">
+    <form class="modal__box" id="remote-db-dup-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="remote-db-dup-title">Database trên Host đã có dữ liệu</h2>
+        <button class="button button--quiet button--compact" id="remote-db-dup-close" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <div class="scaffold-advanced__body">
+        <p class="item-name__sub" id="remote-db-dup-desc"></p>
+        <label class="form-field" for="remote-db-new-name">
+          <span class="form-field__label">Tên database khác trên Host (nếu muốn đổi DB đích)</span>
+          <input class="field" id="remote-db-new-name" type="text" autocomplete="off">
+        </label>
+      </div>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="remote-db-dup-cancel" type="button">Hủy</button>
+        <button class="button" id="remote-db-dup-append" type="button">Giữ &amp; nạp thêm</button>
+        <button class="button button--danger" id="remote-db-dup-replace" type="button">Xóa cũ &amp; thay mới</button>
+        <button class="button button--primary" id="remote-db-dup-other" type="submit">Dùng DB mới</button>
       </footer>
     </form>
   </dialog>

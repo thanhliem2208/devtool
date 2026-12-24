@@ -14,7 +14,16 @@ app.commandLine.appendSwitch('metrics-recording-only');
 app.commandLine.appendSwitch('no-first-run');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=128');
 const { createPaths } = require('./core/paths');
-const { load: loadSettings, save: saveSettings, validate: validateSettings } = require('./core/settings');
+const {
+  load: loadSettings,
+  save: saveSettings,
+  validate: validateSettings,
+  isValidOfflineVipKey,
+  loadVipCache,
+  verifyOnlineVipKey,
+  getVipStatus,
+  hasVipAccess
+} = require('./core/settings');
 const { load: loadRegistry } = require('./core/registry');
 const { ServiceManager, resolveCommand } = require('./core/manager');
 const { render } = require('./core/template');
@@ -52,6 +61,7 @@ let tracking = null;
 let mysqlVersionsCache = null;
 let mysqlVersionsCacheAt = 0;
 let activeAssistantAbort = null;
+let vipCache = null;
 
 function state() {
   let siteData = [], hosts = [], siteError = '', hostsError = '', apacheNeedsRestart = false;
@@ -71,7 +81,8 @@ function state() {
   } catch (error) { siteError = error.message; }
   try { hosts = vhosts.hostsStatus(fs.readFileSync(hostsPath, 'utf8'), siteData); }
   catch (error) { hostsError = 'Không đọc được file hosts: ' + error.message; }
-  return { settings, busy, health, startupNotice, sites: siteData, hosts, siteError, hostsError, apacheNeedsRestart, mysqlVersions: discoverMysqlVersions(), services: registry.services.map(service => ({
+  const vipStatus = getVipStatus(settings, vipCache);
+  return { settings, vipActive: vipStatus.active, vipMode: vipStatus.mode, busy, health, startupNotice, sites: siteData, hosts, siteError, hostsError, apacheNeedsRestart, mysqlVersions: discoverMysqlVersions(), services: registry.services.map(service => ({
     id: service.id, name: service.name || service.id, type: service.type || 'service', kind: service.kind, format: service.format || '', downloadUrl: service.downloadUrl || '',
     state: manager.state(service.id), installed: isInstalled(service)
   })), registryErrors: registry.errors };
@@ -420,15 +431,38 @@ function registerIpc() {
   }));
   ipcMain.handle('settings:set', respond(value => exclusive(async () => {
     if (!isRecord(value)) throw new Error('Settings must be an object');
-    if (manager.children.size) throw new Error('Dừng dịch vụ trước khi đổi cài đặt.');
     const next = { ...settings, ...value };
-    if (services.get(next.phpRuntime)?.kind !== 'php') throw new Error('Chọn phiên bản PHP đã đăng ký.');
-    const databaseService = services.get(next.databaseServer);
-    if (databaseService?.kind !== 'mysql-compatible' || (next.databaseServer !== settings.databaseServer && !fs.existsSync(resolveCommand(databaseService, next, root).exe))) throw new Error('Cài kiểu máy chủ đã chọn trước khi lưu.');
     validateSettings(next);
-    if (next.autostart.some(id => (services.get(id)?.type || 'service') !== 'service' || !services.has(id))) throw new Error('Autostart chỉ nhận id dịch vụ đã đăng ký.');
-    await prepareCertificates(paths, sites.applyHttps(sites.load(paths.sites, paths.www, next.tld, next.phpRuntime), next));
-    vhosts.writeVhosts(paths, next, services);
+
+    const vipOnlyChange = Object.keys(next).every(k => ['vipKey', 'vipVerifyUrl'].includes(k) || JSON.stringify(next[k]) === JSON.stringify(settings[k]));
+    if (!vipOnlyChange && manager.children.size) {
+      throw new Error('Dừng dịch vụ trước khi đổi cài đặt.');
+    }
+
+    const trimmedKey = String(next.vipKey || '').trim();
+    const trimmedUrl = String(next.vipVerifyUrl || '').trim();
+    if (!trimmedKey) {
+      vipCache = null;
+      fs.rmSync(vipCacheFile, { force: true });
+    } else if (isValidOfflineVipKey(trimmedKey)) {
+      vipCache = null;
+      fs.rmSync(vipCacheFile, { force: true });
+    } else if (trimmedUrl) {
+      vipCache = await verifyOnlineVipKey(trimmedKey, trimmedUrl, vipCacheFile);
+    } else {
+      vipCache = null;
+      fs.rmSync(vipCacheFile, { force: true });
+      throw new Error('Key VIP không hợp lệ (nếu dùng key online, hãy nhập thêm License API URL).');
+    }
+
+    if (!vipOnlyChange) {
+      if (services.get(next.phpRuntime)?.kind !== 'php') throw new Error('Chọn phiên bản PHP đã đăng ký.');
+      const databaseService = services.get(next.databaseServer);
+      if (databaseService?.kind !== 'mysql-compatible' || (next.databaseServer !== settings.databaseServer && !fs.existsSync(resolveCommand(databaseService, next, root).exe))) throw new Error('Cài kiểu máy chủ đã chọn trước khi lưu.');
+      if (next.autostart.some(id => (services.get(id)?.type || 'service') !== 'service' || !services.has(id))) throw new Error('Autostart chỉ nhận id dịch vụ đã đăng ký.');
+      await prepareCertificates(paths, sites.applyHttps(sites.load(paths.sites, paths.www, next.tld, next.phpRuntime), next));
+      vhosts.writeVhosts(paths, next, services);
+    }
     Object.assign(settings, saveSettings(paths.settings, next));
     syncLoginItem(settings.launchAtLogin);
     return settings;
@@ -520,6 +554,7 @@ function registerIpc() {
       sourcePath: value?.sourcePath || '',
       speedMode: value?.speedMode || 'turbo',
       overwrite: Boolean(value?.overwrite),
+      overwriteDb: Boolean(value?.overwriteDb),
       envVars: value?.envVars || {},
       dbApi: value?.dbMode && value.dbMode !== 'none' ? databaseApi() : null,
       dbName: value?.dbName || '',
@@ -563,7 +598,9 @@ function registerIpc() {
     return getTerminal().openTerminal(paths, settings, services, name);
   }));
   ipcMain.handle('database:list', respond(() => databaseApi().list()));
+  ipcMain.handle('database:exists', respond(value => databaseApi().exists(value?.name)));
   ipcMain.handle('database:create', respond(value => exclusive(async () => (await databaseApi().create(value?.name)).trim())));
+  ipcMain.handle('database:recreate', respond(value => exclusive(async () => (await databaseApi().recreate(value?.name)).trim())));
   ipcMain.handle('database:drop', respond(value => exclusive(async () => (await databaseApi().drop(value?.name, value?.confirmation)).trim())));
   ipcMain.handle('database:backup', respond(value => exclusive(async () => {
     const file = path.join(paths.backups, backupFilename(value?.name));
@@ -714,54 +751,134 @@ function registerIpc() {
     }
     return execRes;
   }));
-  ipcMain.handle('deploy:profiles:list', respond(() => getDeploy().loadProfiles(path.join(paths.data, 'deploy-profiles.json'))));
-  ipcMain.handle('deploy:profiles:save', respond(value => getDeploy().upsertProfile(path.join(paths.data, 'deploy-profiles.json'), isRecord(value) ? value : {})));
-  ipcMain.handle('deploy:profiles:remove', respond(id => getDeploy().removeProfile(path.join(paths.data, 'deploy-profiles.json'), id)));
+  const vipCacheFile = path.join(paths.data, 'vip-license.json');
+  const requireVip = () => {
+    if (!hasVipAccess(settings, vipCache)) {
+      throw new Error('Tính năng Deploy FTP yêu cầu Key VIP. Vào Cài đặt để nhập Key VIP.');
+    }
+  };
+  let deployAbortController = null;
+  ipcMain.handle('deploy:profiles:list', respond(() => { requireVip(); return getDeploy().loadProfiles(path.join(paths.data, 'deploy-profiles.json')); }));
+  ipcMain.handle('deploy:profiles:save', respond(value => { requireVip(); return getDeploy().upsertProfile(path.join(paths.data, 'deploy-profiles.json'), isRecord(value) ? value : {}); }));
+  ipcMain.handle('deploy:profiles:remove', respond(id => { requireVip(); return getDeploy().removeProfile(path.join(paths.data, 'deploy-profiles.json'), id); }));
   ipcMain.handle('deploy:meta', respond(value => {
+    requireVip();
     const req = isRecord(value) ? value : {};
     if (!req.directory) throw new Error('Thiếu đường dẫn dự án.');
     return getDeploy().readProjectDeployMeta(path.resolve(req.directory));
   }));
-  ipcMain.handle('deploy:test', respond(value => getDeploy().testFtpConnection(isRecord(value) ? value : {})));
+  ipcMain.handle('deploy:preview', respond(value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    if (!req.projectDir) throw new Error('Vui lòng chọn dự án cần xem trước.');
+    return getDeploy().previewDeploy({
+      projectDir: path.resolve(req.projectDir),
+      profileId: typeof req.profileId === 'string' ? req.profileId : '',
+      manifestsDir: path.join(paths.data, 'deploy-manifests'),
+      options: isRecord(req.options) ? req.options : {}
+    });
+  }));
+  ipcMain.handle('deploy:abort', respond(() => {
+    if (deployAbortController) {
+      deployAbortController.abort();
+      return { aborted: true };
+    }
+    return { aborted: false };
+  }));
+  ipcMain.handle('deploy:test', respond(value => { requireVip(); return getDeploy().testFtpConnection(isRecord(value) ? value : {}); }));
+  ipcMain.handle('deploy:checkRemoteDb', respond(value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    let clientExe = '';
+    try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
+    return getDeploy().checkRemoteDatabase({
+      projectDir: req.projectDir ? path.resolve(req.projectDir) : '',
+      ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+      dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
+      options: isRecord(req.options) ? req.options : {},
+      clientExe
+    });
+  }));
+  ipcMain.handle('deploy:remote:list', respond(value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    return getDeploy().listRemoteDirectory(isRecord(req.ftpConfig) ? req.ftpConfig : {}, typeof req.remoteDir === 'string' ? req.remoteDir : '/');
+  }));
+  ipcMain.handle('deploy:remote:scanDomains', respond(value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    return getDeploy().scanRemoteDomains(isRecord(req.ftpConfig) ? req.ftpConfig : {});
+  }));
+  ipcMain.handle('deploy:remote:mkdir', respond(value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    return getDeploy().createRemoteFolder(isRecord(req.ftpConfig) ? req.ftpConfig : {}, req.parentDir || '/', req.name || '');
+  }));
+  ipcMain.handle('deploy:remote:mkfile', respond(value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    return getDeploy().createRemoteFile(isRecord(req.ftpConfig) ? req.ftpConfig : {}, req.parentDir || '/', req.name || '', req.content ?? '');
+  }));
+  ipcMain.handle('deploy:remote:delete', respond(value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    return getDeploy().deleteRemoteEntry(isRecord(req.ftpConfig) ? req.ftpConfig : {}, req.remotePath || '', Boolean(req.isDirectory));
+  }));
   ipcMain.handle('deploy:run', respond(value => exclusive(async () => {
+    requireVip();
     const req = isRecord(value) ? value : {};
     if (!req.projectDir) throw new Error('Vui lòng chọn dự án cần đẩy lên host.');
     const opts = isRecord(req.options) ? req.options : {};
     let clientExe = '';
     try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
-    const res = await getDeploy().deployProject({
-      projectDir: path.resolve(req.projectDir),
-      ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
-      dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
-      options: opts,
-      databaseApi: opts.exportDb && opts.localDbName ? databaseApi() : null,
-      backupsDir: paths.backups,
-      clientExe,
-      onProgress: progress => send('deploy-progress', progress)
-    });
-    return {
-      ...res,
-      exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
-    };
+    deployAbortController = new AbortController();
+    try {
+      const res = await getDeploy().deployProject({
+        projectDir: path.resolve(req.projectDir),
+        ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+        dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
+        options: opts,
+        databaseApi: opts.exportDb && opts.localDbName ? databaseApi() : null,
+        backupsDir: paths.backups,
+        manifestsDir: path.join(paths.data, 'deploy-manifests'),
+        profileId: typeof req.profileId === 'string' ? req.profileId : '',
+        clientExe,
+        signal: deployAbortController.signal,
+        onProgress: progress => send('deploy-progress', progress)
+      });
+      return {
+        ...res,
+        exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
+      };
+    } finally {
+      deployAbortController = null;
+    }
   })));
   ipcMain.handle('deploy:syncDb', respond(value => exclusive(async () => {
+    requireVip();
     const req = isRecord(value) ? value : {};
     let clientExe = '';
     try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
-    const res = await getDeploy().syncDatabaseToHost({
-      projectDir: req.projectDir ? path.resolve(req.projectDir) : '',
-      ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
-      dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
-      options: isRecord(req.options) ? req.options : {},
-      databaseApi: databaseApi(),
-      backupsDir: paths.backups,
-      clientExe,
-      onProgress: progress => send('deploy-progress', progress)
-    });
-    return {
-      ...res,
-      exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
-    };
+    deployAbortController = new AbortController();
+    try {
+      const res = await getDeploy().syncDatabaseToHost({
+        projectDir: req.projectDir ? path.resolve(req.projectDir) : '',
+        ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+        dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
+        options: isRecord(req.options) ? req.options : {},
+        databaseApi: databaseApi(),
+        backupsDir: paths.backups,
+        clientExe,
+        signal: deployAbortController.signal,
+        onProgress: progress => send('deploy-progress', progress)
+      });
+      return {
+        ...res,
+        exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
+      };
+    } finally {
+      deployAbortController = null;
+    }
   })));
   ipcMain.handle('quit', respond(() => { app.quit(); }));
 }
@@ -805,7 +922,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', showWindow);
   app.whenReady().then(async () => {
-    paths.ensureData(); settings = loadSettings(paths.settings); migrateAllLegacyDirs(); syncLoginItem(settings.launchAtLogin); registry = loadRegistry(paths);
+    paths.ensureData(); settings = loadSettings(paths.settings); vipCache = loadVipCache(path.join(paths.data, 'vip-license.json')); migrateAllLegacyDirs(); syncLoginItem(settings.launchAtLogin); registry = loadRegistry(paths);
     services = new Map(registry.services.map(service => [service.id, service]));
     try { await cleanupOrphans(paths.processes, paths.bin); } catch (error) { throw new Error('Không dọn được tiến trình cũ. Đóng các tiến trình MyStack còn chạy rồi mở lại: ' + error.message); }
     manager = new ServiceManager({ paths, services, variables: settings, onSpawn: trackProcesses });
