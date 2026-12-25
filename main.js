@@ -891,6 +891,35 @@ function registerIpc() {
       deployAbortController = null;
     }
   })));
+  ipcMain.handle('app:checkUpdate', respond(async () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+    const currentVersion = String(pkg.version || '0.0.0');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch('https://auracode.io.vn/version.json', { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const latestVersion = String(data?.version || currentVersion);
+      const toNums = v => v.replace(/^v/i, '').split('.').map(n => Number.parseInt(n, 10) || 0);
+      const a = toNums(latestVersion);
+      const b = toNums(currentVersion);
+      let hasUpdate = false;
+      for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+        if ((a[i] || 0) > (b[i] || 0)) { hasUpdate = true; break; }
+        if ((a[i] || 0) < (b[i] || 0)) break;
+      }
+      return {
+        currentVersion,
+        latestVersion,
+        hasUpdate,
+        downloadUrl: data?.downloadUrl || 'https://auracode.io.vn/',
+        notes: data?.notes || ''
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }));
   ipcMain.handle('quit', respond(() => { app.quit(); }));
 }
 function syncLoginItem(enabled) {

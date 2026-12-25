@@ -13,7 +13,7 @@ if (!is_array($payload)) {
     $payload = $_POST;
 }
 
-$secret = 'mystack-internal-vip-2026-secret';
+$secret = 'auracode-online-vip-2026-7c3e9a5d2f18';
 $label = trim((string)($payload['label'] ?? ''));
 $prefix = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $label));
 if (strlen($prefix) >= 2) {

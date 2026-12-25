@@ -2,8 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const VIP_OFFLINE_SECRET = 'mystack-internal-vip-2026-secret';
-const VIP_ONLINE_VERIFY_URL = '';
+const VIP_OFFLINE_SECRET = 'aura-mystack-vip-2026-9f4c8e2a1b7d';
+const VIP_ONLINE_VERIFY_URL = 'https://auracode.io.vn/api/verify.php';
 
 const defaults = {
   apachePort: 80,

@@ -20,7 +20,7 @@ if (!preg_match('/^MYSTACK-([A-Z0-9]{2,16})-([A-F0-9]{12})$/', $key, $matches)) 
     exit;
 }
 
-$secret = 'mystack-internal-vip-2026-secret';
+$secret = 'auracode-online-vip-2026-7c3e9a5d2f18';
 $expectedSig = strtoupper(substr(hash_hmac('sha256', $matches[1], $secret), 0, 12));
 if (!hash_equals($expectedSig, $matches[2])) {
     http_response_code(403);

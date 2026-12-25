@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('api', {
   deployRemoteDelete: (ftpConfig, remotePath, isDirectory) => invoke('deploy:remote:delete', { ftpConfig, remotePath, isDirectory }),
   deployRun: value => invoke('deploy:run', value),
   deploySyncDb: value => invoke('deploy:syncDb', value),
+  checkUpdate: () => invoke('app:checkUpdate'),
   quit: () => invoke('quit'),
   onStatus: callback => subscribe('status', callback),
   onProgress: callback => subscribe('progress', callback),

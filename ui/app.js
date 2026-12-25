@@ -1462,6 +1462,24 @@ document.querySelector('#install-form').addEventListener('submit', event => {
   if (!input.value.trim()) { input.focus(); return; }
   install(input.value.trim());
 });
+document.querySelector('#check-update-btn')?.addEventListener('click', async () => {
+  const btn = document.querySelector('#check-update-btn');
+  btn.disabled = true;
+  try {
+    const res = await invokeData(() => window.api.checkUpdate());
+    if (res?.hasUpdate) {
+      showNotice(`Đã có bản mới v${res.latestVersion} (hiện tại v${res.currentVersion}). Đang mở trang tải…`);
+      await request(() => window.api.openUrl(res.downloadUrl));
+    } else if (res) {
+      showNotice(`Bạn đang dùng phiên bản mới nhất (v${res.currentVersion}).`);
+    }
+  } catch (error) {
+    showNotice('Không kiểm tra được cập nhật: ' + error.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 settingsForm.addEventListener('submit', async event => {
   event.preventDefault();
   const form = new FormData(settingsForm);
@@ -2786,6 +2804,7 @@ document.querySelector('#deploy-preview-btn').addEventListener('click', async ()
   if (!projectDir) { setDeployNotice('Vui lòng chọn dự án cần xem trước.', true); return; }
   const previewBox = document.querySelector('#deploy-preview-box');
   try {
+    const gitOnly = document.querySelector('#deploy-git-only').checked;
     const res = await invokeData(() => window.api.deployPreview({
       projectDir,
       profileId,
@@ -2793,26 +2812,51 @@ document.querySelector('#deploy-preview-btn').addEventListener('click', async ()
         includeVendor: document.querySelector('#deploy-include-vendor').checked,
         skipThumbsCache: document.querySelector('#deploy-skip-thumbs').checked,
         incremental: document.querySelector('#deploy-incremental').checked,
+        gitOnly,
         autoConfigEnv: document.querySelector('#deploy-auto-env').checked,
         excludePatterns: document.querySelector('#deploy-excludes').value
       }
     }));
     previewBox.hidden = false;
-    const summaryText = res.hasManifest && document.querySelector('#deploy-incremental').checked
-      ? `Tổng ${res.totalFiles} tệp (${(res.totalBytes / 1024).toFixed(1)} KB) · Cần đẩy ${res.uploadFiles} tệp thay đổi (${(res.uploadBytes / 1024).toFixed(1)} KB) · Bỏ qua ${res.skippedFiles} tệp không đổi.`
+    const summaryText = (res.hasManifest && document.querySelector('#deploy-incremental').checked) || gitOnly
+      ? `Tổng ${res.totalFiles} tệp · Cần đẩy ${res.uploadFiles} tệp (${(res.uploadBytes / 1024).toFixed(1)} KB) · Bỏ qua ${res.skippedFiles} tệp.`
       : `Tổng ${res.uploadFiles} tệp sẽ đẩy (${(res.uploadBytes / 1024).toFixed(1)} KB).`;
-    const sampleText = res.sampleFiles?.length
-      ? `Mẫu tệp: ${res.sampleFiles.slice(0, 8).join(', ')}${res.uploadFiles > 8 ? ', …' : ''}`
-      : 'Không có tệp nào cần đẩy.';
-    previewBox.replaceChildren(...[summaryText, sampleText].map(text => {
-      const item = document.createElement('div');
-      item.className = 'exec-log__item';
+
+    const headRow = document.createElement('div');
+    headRow.className = 'exec-log__item';
+    const sumSpan = document.createElement('span');
+    sumSpan.className = 'exec-log__note';
+    sumSpan.textContent = summaryText;
+    const toggleAllBtn = document.createElement('button');
+    toggleAllBtn.type = 'button';
+    toggleAllBtn.className = 'button button--quiet button--compact';
+    toggleAllBtn.textContent = 'Chọn / Bỏ tất cả';
+    toggleAllBtn.addEventListener('click', () => {
+      const boxes = previewBox.querySelectorAll('input[data-preview-file]');
+      const allChecked = [...boxes].every(b => b.checked);
+      boxes.forEach(b => { b.checked = !allChecked; });
+    });
+    headRow.append(sumSpan, toggleAllBtn);
+
+    const fileNodes = (res.files || []).map(f => {
+      const label = document.createElement('label');
+      label.className = 'check-item';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'check-item__input';
+      cb.checked = true;
+      cb.dataset.previewFile = f.path;
       const span = document.createElement('span');
-      span.className = 'exec-log__note';
-      span.textContent = text;
-      item.append(span);
-      return item;
-    }));
+      span.className = 'check-item__label';
+      span.textContent = `${f.path} (${(f.size / 1024).toFixed(1)} KB)`;
+      label.append(cb, span);
+      return label;
+    });
+
+    const listWrap = document.createElement('div');
+    listWrap.className = 'deploy-checks';
+    listWrap.replaceChildren(...fileNodes);
+    previewBox.replaceChildren(headRow, listWrap);
     setDeployNotice('');
   } catch (error) {
     setDeployNotice('Lỗi xem trước: ' + error.message, true);
@@ -2977,6 +3021,13 @@ document.querySelector('#deploy-run-btn').addEventListener('click', async () => 
         skipThumbsCache: document.querySelector('#deploy-skip-thumbs').checked,
         clearRemoteCache: document.querySelector('#deploy-clear-cache').checked,
         incremental: document.querySelector('#deploy-incremental').checked,
+        gitOnly: document.querySelector('#deploy-git-only').checked,
+        selectedFiles: (() => {
+          const box = document.querySelector('#deploy-preview-box');
+          if (!box || box.hidden) return null;
+          const boxes = [...box.querySelectorAll('input[data-preview-file]')];
+          return boxes.length ? boxes.filter(b => b.checked).map(b => b.dataset.previewFile) : null;
+        })(),
         zipDeploy: document.querySelector('#deploy-zip-mode').checked,
         excludePatterns: document.querySelector('#deploy-excludes').value,
         concurrency: Number(document.querySelector('#deploy-concurrency').value) || 1

@@ -3,7 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
-const { spawn, execFile } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { FtpClient } = require('./ftp');
 const { backupFilename } = require('./database');
 
@@ -287,6 +287,65 @@ function filterIncrementalFiles(files, manifest, { incremental = false, autoConf
   return { toUpload, skipped, hasManifest: true };
 }
 
+function parseGitStatusPorcelain(output) {
+  const changed = new Set();
+  for (const rawLine of String(output || '').split(/\r?\n/)) {
+    if (!rawLine || rawLine.length < 4) continue;
+    let filePart = rawLine.slice(3).trim();
+    if (!filePart) continue;
+    if (filePart.includes(' -> ')) {
+      filePart = filePart.split(' -> ').pop().trim();
+    }
+    if ((filePart.startsWith('"') && filePart.endsWith('"')) || (filePart.startsWith("'") && filePart.endsWith("'"))) {
+      filePart = filePart.slice(1, -1);
+    }
+    const clean = filePart.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (clean) changed.add(clean);
+  }
+  return changed;
+}
+
+function collectGitChangedFiles(projectDir) {
+  if (!fs.existsSync(path.join(projectDir, '.git'))) {
+    throw new Error('Thư mục dự án chưa khởi tạo Git (.git).');
+  }
+  const stdout = execFileSync('git', ['status', '--porcelain', '-uall'], {
+    cwd: projectDir,
+    encoding: 'utf8',
+    windowsHide: true
+  });
+  return parseGitStatusPorcelain(stdout);
+}
+
+function filterFilesForDeploy(allFiles, manifest, projectDir, options = {}) {
+  let working = allFiles;
+  let gitFilteredCount = 0;
+
+  if (options.gitOnly) {
+    const gitSet = collectGitChangedFiles(projectDir);
+    const before = working.length;
+    working = working.filter(f => gitSet.has(f.relativePosix) || (options.autoConfigEnv && f.relativePosix === '.env'));
+    gitFilteredCount = before - working.length;
+  }
+
+  const { toUpload: incFiles, skipped: incSkipped, hasManifest } = filterIncrementalFiles(working, manifest, {
+    incremental: Boolean(options.incremental) && !options.gitOnly,
+    autoConfigEnv: Boolean(options.autoConfigEnv)
+  });
+
+  let toUpload = incFiles;
+  if (Array.isArray(options.selectedFiles) && options.selectedFiles.length > 0) {
+    const selectedSet = new Set(options.selectedFiles);
+    toUpload = toUpload.filter(f => selectedSet.has(f.relativePosix));
+  }
+
+  return {
+    toUpload,
+    skippedCount: incSkipped.length + gitFilteredCount,
+    hasManifest
+  };
+}
+
 function previewDeploy({ projectDir, profileId = '', manifestsDir = '', options = {} }) {
   const { files, totalBytes } = collectUploadFiles(projectDir, {
     includeVendor: options.includeVendor,
@@ -295,18 +354,16 @@ function previewDeploy({ projectDir, profileId = '', manifestsDir = '', options 
   });
   const mFile = manifestsDir ? manifestFilePath(manifestsDir, profileId, projectDir) : '';
   const manifest = mFile ? loadManifest(mFile) : {};
-  const { toUpload, skipped, hasManifest } = filterIncrementalFiles(files, manifest, {
-    incremental: Boolean(options.incremental),
-    autoConfigEnv: Boolean(options.autoConfigEnv)
-  });
+  const { toUpload, skippedCount, hasManifest } = filterFilesForDeploy(files, manifest, projectDir, options);
   const uploadBytes = toUpload.reduce((sum, f) => sum + f.size, 0);
   return {
     totalFiles: files.length,
     totalBytes,
     uploadFiles: toUpload.length,
     uploadBytes,
-    skippedFiles: skipped.length,
+    skippedFiles: skippedCount,
     hasManifest,
+    files: toUpload.slice(0, 400).map(f => ({ path: f.relativePosix, size: f.size })),
     sampleFiles: toUpload.slice(0, 20).map(f => f.relativePosix)
   };
 }
@@ -1224,10 +1281,7 @@ async function deployProject({
 
   const mFile = manifestsDir ? manifestFilePath(manifestsDir, profileId || ftpConfig.id || ftpConfig.host, projectDir) : '';
   const prevManifest = mFile ? loadManifest(mFile) : {};
-  const { toUpload, skipped } = filterIncrementalFiles(allFiles, prevManifest, {
-    incremental: Boolean(options.incremental),
-    autoConfigEnv: Boolean(options.autoConfigEnv)
-  });
+  const { toUpload, skippedCount } = filterFilesForDeploy(allFiles, prevManifest, projectDir, options);
 
   const shouldUploadSqlOnly = Boolean(exportedSqlFile && !options.autoImportDb && options.uploadSql !== false);
   const totalFiles = toUpload.length + (shouldUploadSqlOnly ? 1 : 0);
@@ -1368,7 +1422,7 @@ async function deployProject({
       uploadedFiles,
       totalFiles,
       scannedFiles: allFiles.length,
-      skippedFiles: skipped.length,
+      skippedFiles: skippedCount,
       totalBytes,
       uploadedBytes,
       exportedSqlFile,
@@ -1462,6 +1516,8 @@ module.exports = {
   readProjectDeployMeta,
   transformEnvContent,
   parseExcludePatterns,
+  parseGitStatusPorcelain,
+  collectGitChangedFiles,
   collectUploadFiles,
   manifestFilePath,
   loadManifest,

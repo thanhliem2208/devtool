@@ -483,6 +483,7 @@
           </div>
 
           <footer class="panel__footer">
+            <button class="button button--quiet" id="check-update-btn" type="button">Kiểm tra cập nhật</button>
             <button class="button button--primary" id="save-settings" type="submit">Lưu cài đặt</button>
           </footer>
         </form>
@@ -824,6 +825,10 @@
                   <label class="check-item" for="deploy-incremental">
                     <input class="check-item__input" id="deploy-incremental" type="checkbox" checked>
                     <span class="check-item__label">Chỉ đẩy file đổi</span>
+                  </label>
+                  <label class="check-item" for="deploy-git-only">
+                    <input class="check-item__input" id="deploy-git-only" type="checkbox">
+                    <span class="check-item__label">Lọc theo Git</span>
                   </label>
                   <label class="check-item" for="deploy-zip-mode">
                     <input class="check-item__input" id="deploy-zip-mode" type="checkbox">
