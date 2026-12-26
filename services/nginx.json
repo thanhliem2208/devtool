@@ -1,0 +1,15 @@
+{
+  "id": "nginx",
+  "name": "Nginx",
+  "type": "service",
+  "category": "web",
+  "installDir": "bin/nginx",
+  "downloadUrl": "https://nginx.org/download/nginx-1.26.2.zip",
+  "zipRoot": "nginx-1.26.2",
+  "exe": ["bin/nginx/nginx.exe"],
+  "args": ["-p", "{{bin}}/nginx"],
+  "port": "8088",
+  "startTimeout": 10000,
+  "stopTimeout": 5000,
+  "order": 35
+}

@@ -19,8 +19,36 @@ const defaults = {
   startMinimized: false,
   launchAtLogin: false,
   vipKey: '',
-  vipVerifyUrl: ''
+  vipVerifyUrl: '',
+  theme: 'dark',
+  compactMode: false,
+  sidebarCollapsed: false,
+  pinnedNav: [],
+  defaultEditor: 'vscode',
+  customEditorPath: '',
+  autoRestartServices: false,
+  nodeVersion: 'node22',
+  backupRetention: 10,
+  lastView: 'dashboard'
 };
+
+const VALID_THEMES = ['dark', 'light', 'system'];
+const VALID_EDITORS = ['vscode', 'cursor', 'windsurf', 'phpstorm', 'antigravity', 'custom'];
+const VALID_VIEWS = [
+  'dashboard',
+  'services',
+  'sites',
+  'databases',
+  'terminal',
+  'git',
+  'deploy',
+  'backup',
+  'nasani',
+  'multilang',
+  'tools',
+  'logs',
+  'settings'
+];
 
 function hashVipKey(key) {
   return crypto.createHash('sha256').update(String(key || '').trim()).digest('hex');
@@ -140,10 +168,19 @@ function validate(settings) {
   if (!['mariadb', 'mysql'].includes(settings.databaseServer)) throw new Error('Kiểu máy chủ phải là MariaDB hoặc MySQL');
   if (typeof settings.mysqlVersion !== 'string' || settings.mysqlVersion.includes('..') || !/^[a-zA-Z0-9._-]+$/.test(settings.mysqlVersion)) throw new Error('Phiên bản MySQL không hợp lệ');
   if (typeof settings.httpsAllSites !== 'boolean') throw new Error('httpsAllSites must be a boolean');
-  for (const key of ['closeToTray', 'startMinimized', 'launchAtLogin']) if (typeof settings[key] !== 'boolean') throw new Error(`${key} must be a boolean`);
+  for (const key of ['closeToTray', 'startMinimized', 'launchAtLogin', 'compactMode', 'sidebarCollapsed', 'autoRestartServices']) {
+    if (typeof settings[key] !== 'boolean') throw new Error(`${key} must be a boolean`);
+  }
   if (typeof settings.vipKey !== 'string' || settings.vipKey.length > 128) throw new Error('Key VIP không hợp lệ');
   if (typeof settings.vipVerifyUrl !== 'string' || settings.vipVerifyUrl.length > 512) throw new Error('URL xác thực Key VIP không hợp lệ');
   if (settings.vipVerifyUrl.trim() && !/^https?:\/\//i.test(settings.vipVerifyUrl.trim())) throw new Error('URL xác thực Key VIP phải bắt đầu bằng http:// hoặc https://');
+  if (!VALID_THEMES.includes(settings.theme)) throw new Error('Giao diện không hợp lệ');
+  if (!Array.isArray(settings.pinnedNav) || settings.pinnedNav.some(id => typeof id !== 'string' || !/^[a-z0-9-]+$/.test(id))) throw new Error('Danh sách ghim điều hướng không hợp lệ');
+  if (!VALID_EDITORS.includes(settings.defaultEditor)) throw new Error('Editor mặc định không hợp lệ');
+  if (typeof settings.customEditorPath !== 'string' || settings.customEditorPath.length > 512) throw new Error('Đường dẫn editor tùy chỉnh không hợp lệ');
+  if (typeof settings.nodeVersion !== 'string' || settings.nodeVersion.includes('..') || !/^[a-zA-Z0-9._-]+$/.test(settings.nodeVersion)) throw new Error('Phiên bản Node.js không hợp lệ');
+  if (!Number.isInteger(settings.backupRetention) || settings.backupRetention < 1 || settings.backupRetention > 100) throw new Error('Số bản backup giữ lại phải từ 1 đến 100');
+  if (typeof settings.lastView !== 'string' || !VALID_VIEWS.includes(settings.lastView)) throw new Error('Tab cuối cùng không hợp lệ');
   return settings;
 }
 
@@ -156,13 +193,16 @@ function load(file) {
 function save(file, value) {
   const result = validate({ ...defaults, ...value });
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(result, null, 2)}\n`);
+  fs.writeFileSync(file, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
   return result;
 }
 
 module.exports = {
   VIP_OFFLINE_SECRET,
   VIP_ONLINE_VERIFY_URL,
+  VALID_THEMES,
+  VALID_EDITORS,
+  VALID_VIEWS,
   defaults,
   validate,
   load,

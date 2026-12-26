@@ -1,0 +1,14 @@
+{
+  "id": "redis",
+  "name": "Redis",
+  "type": "service",
+  "category": "cache",
+  "installDir": "bin/redis",
+  "downloadUrl": "https://github.com/tporadowski/redis/releases/download/v5.0.14.1/Redis-x64-5.0.14.1.zip",
+  "exe": ["bin/redis/redis-server.exe"],
+  "args": ["--port", "6379"],
+  "port": "6379",
+  "startTimeout": 10000,
+  "stopTimeout": 5000,
+  "order": 40
+}

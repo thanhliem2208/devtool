@@ -289,9 +289,25 @@ async function extractZip(zipPath, destDir) {
   }
 }
 
-async function initDatabase(dbApi, { dbName, dbMode, overwrite, overwriteDb, sqlFile }) {
+async function cloneGitSource(gitUrl, destDir) {
+  const cleanUrl = String(gitUrl || '').trim();
+  if (!/^(?:https?:\/\/|git@|ssh:\/\/)/i.test(cleanUrl)) {
+    throw new Error('URL Git repository không hợp lệ.');
+  }
+  fs.mkdirSync(path.dirname(destDir), { recursive: true });
+  await runFile('git', ['clone', '--depth', '1', cleanUrl, destDir], { windowsHide: true, timeout: 180000 });
+}
+
+async function initDatabase(dbApi, { dbName, dbMode, overwrite, overwriteDb, sqlFile, cloneFromDb }) {
   if (dbMode === 'none') return;
   const valid = validateDbName(dbName);
+  if (dbMode === 'clone' && cloneFromDb && typeof dbApi.cloneDatabase === 'function') {
+    if (overwrite || overwriteDb) {
+      await dbApi.drop(valid, valid).catch(() => {});
+    }
+    await dbApi.cloneDatabase(cloneFromDb, valid);
+    return;
+  }
   if (overwrite || overwriteDb) {
     await dbApi.drop(valid, valid).catch(() => {});
   }
@@ -304,7 +320,27 @@ async function initDatabase(dbApi, { dbName, dbMode, overwrite, overwriteDb, sql
   }
 }
 
-async function scaffoldProject({ www, parent, projectName, sourceType, sourcePath, speedMode, overwrite, overwriteDb, envVars, dbApi, dbName, dbMode, sqlFile }) {
+async function scaffoldProject({
+  www,
+  parent,
+  projectName,
+  sourceType,
+  sourcePath,
+  gitUrl,
+  speedMode,
+  overwrite,
+  overwriteDb,
+  envVars,
+  dbApi,
+  dbName,
+  dbMode,
+  sqlFile,
+  cloneFromDb,
+  onProgress
+}) {
+  const emit = (step, label, percent) => {
+    onProgress?.({ step, totalSteps: 4, label, percent });
+  };
   const normalizedName = normalizeProjectName(projectName);
   if (!normalizedName) throw new Error('Tên dự án không hợp lệ.');
   const siteName = normalizeSiteName(normalizedName);
@@ -317,7 +353,8 @@ async function scaffoldProject({ www, parent, projectName, sourceType, sourcePat
   fs.mkdirSync(parentDir, { recursive: true });
   const destDir = path.join(parentDir, normalizedName);
 
-  if (fs.existsSync(destDir)) {
+  const dirExistedBefore = fs.existsSync(destDir);
+  if (dirExistedBefore) {
     if (!overwrite && fs.readdirSync(destDir).length > 0) {
       throw new Error('Thư mục dự án đã tồn tại. Bật "Ghi đè thư mục đã có" để thay thế.');
     }
@@ -326,30 +363,57 @@ async function scaffoldProject({ www, parent, projectName, sourceType, sourcePat
     }
   }
 
-  if (sourceType === 'zip') {
-    await extractZip(sourcePath, destDir);
-  } else {
-    await copyFolder(sourcePath, destDir, speedMode || 'turbo');
+  let createdDir = false;
+  let createdDb = '';
+  let dbExistedBefore = false;
+  if (dbMode && dbMode !== 'none' && dbApi && typeof dbApi.exists === 'function' && dbName) {
+    try { dbExistedBefore = await dbApi.exists(dbName); } catch {}
   }
 
-  const template = readEnvTemplate(sourceType === 'folder' ? sourcePath : destDir);
-  const envContent = renderEnv(template, envVars);
-  fs.writeFileSync(path.join(destDir, '.env'), envContent, 'utf8');
+  try {
+    emit(1, 'Đang chuẩn bị mã nguồn…', 20);
+    if (sourceType === 'zip') {
+      createdDir = !dirExistedBefore;
+      await extractZip(sourcePath, destDir);
+    } else if (sourceType === 'git') {
+      createdDir = !dirExistedBefore;
+      await cloneGitSource(gitUrl || sourcePath, destDir);
+    } else {
+      createdDir = !dirExistedBefore;
+      await copyFolder(sourcePath, destDir, speedMode || 'turbo');
+    }
 
-  if (dbMode && dbMode !== 'none' && dbApi) {
-    await initDatabase(dbApi, { dbName, dbMode, overwrite, overwriteDb, sqlFile });
+    emit(2, 'Đang cấu hình tệp .env…', 55);
+    const template = readEnvTemplate(sourceType === 'folder' ? sourcePath : destDir);
+    const envContent = renderEnv(template, envVars || {});
+    fs.writeFileSync(path.join(destDir, '.env'), envContent, 'utf8');
+
+    if (dbMode && dbMode !== 'none' && dbApi) {
+      emit(3, 'Đang khởi tạo cơ sở dữ liệu…', 80);
+      await initDatabase(dbApi, { dbName, dbMode, overwrite, overwriteDb, sqlFile, cloneFromDb });
+      if (!dbExistedBefore) createdDb = dbName;
+    }
+
+    emit(4, 'Hoàn tất tạo dự án.', 100);
+    return {
+      projectName: normalizedName,
+      siteName,
+      parent: normalizedParent,
+      destDir,
+      relativePath: formatStoredPath(www, destDir),
+      dbName,
+      dbMode,
+      envContent
+    };
+  } catch (error) {
+    if (createdDir && fs.existsSync(destDir)) {
+      try { fs.rmSync(destDir, { recursive: true, force: true }); } catch {}
+    }
+    if (createdDb && dbApi && typeof dbApi.drop === 'function') {
+      try { await dbApi.drop(createdDb, createdDb); } catch {}
+    }
+    throw error;
   }
-
-  return {
-    projectName: normalizedName,
-    siteName,
-    parent: normalizedParent,
-    destDir,
-    relativePath: formatStoredPath(www, destDir),
-    dbName,
-    dbMode,
-    envContent
-  };
 }
 
 module.exports = {
@@ -366,6 +430,7 @@ module.exports = {
   computeDbName,
   copyFolder,
   extractZip,
+  cloneGitSource,
   initDatabase,
   scaffoldProject
 };

@@ -430,21 +430,77 @@ const TOOL_CATALOG = [
   {
     name: 'navigate_ui',
     description: 'Chuyển tab giao diện hoặc mở hộp thoại tạo nhanh dự án',
-    args: '{"view":"services|sites|databases|multilang|deploy|assistant|tools|logs|settings","action":"open_scaffold"}',
+    args: '{"view":"dashboard|services|sites|databases|terminal|git|backup|nasani|multilang|deploy|tools|logs|settings","action":"open_scaffold"}',
     readOnly: false,
     requiresConfirmation: false,
     parameters: {
       type: 'object',
       properties: {
-        view: { type: 'string', enum: ['services', 'sites', 'databases', 'multilang', 'deploy', 'assistant', 'tools', 'logs', 'settings'] },
+        view: { type: 'string', enum: ['dashboard', 'services', 'sites', 'databases', 'terminal', 'git', 'backup', 'nasani', 'multilang', 'deploy', 'tools', 'logs', 'settings'] },
         action: { type: 'string' }
       },
       required: ['view']
+    }
+  },
+  {
+    name: 'validate_nasani_project',
+    description: 'Kiểm tra quy chuẩn NASANICORE (table_slug, table_seo, photo-album/static, ảnh upload)',
+    args: '{"name":"tên_site"}',
+    readOnly: true,
+    requiresConfirmation: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Tên site cần kiểm tra' }
+      }
+    }
+  },
+  {
+    name: 'pre_deploy_check',
+    description: 'Kiểm tra điều kiện an toàn trước khi deploy dự án lên hosting',
+    args: '{"name":"tên_site"}',
+    readOnly: true,
+    requiresConfirmation: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Tên site cần kiểm tra' }
+      }
+    }
+  },
+  {
+    name: 'analyze_performance',
+    description: 'Phân tích CPU, RAM, ổ đĩa và dung lượng thư mục cache/logs/www',
+    args: '{}',
+    readOnly: true,
+    requiresConfirmation: false,
+    parameters: { type: 'object', properties: {} }
+  },
+  {
+    name: 'prepare_backup',
+    description: 'Chuẩn bị backup dự án (chuyển tới Backup Center hoặc tạo backup)',
+    args: '{"name":"tên_site"}',
+    readOnly: false,
+    requiresConfirmation: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Tên site cần backup' }
+      }
     }
   }
 ];
 
 const SLASH_COMMANDS = [
+  { command: '/check', description: 'Kiểm tra tổng thể dự án & lỗi hệ thống' },
+  { command: '/fix', description: 'Chẩn đoán & đề xuất hướng xử lý lỗi' },
+  { command: '/nasani', description: 'Kiểm tra quy chuẩn NASANICORE (vd: /nasani demo8)' },
+  { command: '/env', description: 'Xem .env của site (vd: /env demo8)' },
+  { command: '/database', description: 'Phân tích danh sách & dung lượng database' },
+  { command: '/deploy', description: 'Kiểm tra an toàn trước khi deploy' },
+  { command: '/backup', description: 'Chuẩn bị & xem danh sách bản backup' },
+  { command: '/performance', description: 'Phân tích hiệu năng CPU, RAM & ổ đĩa' },
+  { command: '/explain', description: 'Giải thích lỗi từ log gần nhất' },
   { command: '/diagnose', description: 'Chẩn đoán lỗi hệ thống & đọc log' },
   { command: '/status', description: 'Xem trạng thái dịch vụ & sức khỏe' },
   { command: '/sites', description: 'Liệt kê danh sách sites & PHP' },
@@ -452,7 +508,6 @@ const SLASH_COMMANDS = [
   { command: '/db', description: 'Liệt kê danh sách database' },
   { command: '/logs', description: 'Xem log (vd: /logs php hoặc /logs apache)' },
   { command: '/hosts', description: 'Đồng bộ file Windows hosts' },
-  { command: '/env', description: 'Xem .env của site (vd: /env demo8)' },
   { command: '/backups', description: 'Liệt kê file .sql backup & mẫu' },
   { command: '/help', description: 'Xem danh sách lệnh hỗ trợ' }
 ];
@@ -621,18 +676,32 @@ function buildSmartFallback(norm) {
   };
 }
 
+function redactSecrets(text) {
+  let out = String(text || '');
+  out = out.replace(/((?:DB_PASSWORD|API_KEY|SECRET|TOKEN|PASS|PASSWORD|FTP_PASS|REMOTE_DB_PASS)\s*[:=]\s*)["']?([^\s"'\n\r]+)["']?/gi, '$1[REDACTED]');
+  out = out.replace(/(Authorization\s*:\s*Bearer\s+)[^\s\n\r]+/gi, '$1[REDACTED]');
+  out = out.replace(/AIza[A-Za-z0-9_-]{20,}/g, '[REDACTED_KEY]');
+  out = out.replace(/sk-[A-Za-z0-9_-]{20,}/g, '[REDACTED_KEY]');
+  return out;
+}
+
 function parseSlashCommand(raw, sites) {
   const parts = raw.trim().split(/\s+/);
   const cmd = parts[0].toLowerCase();
   const arg1 = parts[1] || '';
   const arg2 = parts[2] || '';
-  if (cmd === '/diagnose') return { type: 'tool', tool: 'diagnose_issues', args: {} };
+  if (cmd === '/diagnose' || cmd === '/check' || cmd === '/fix') return { type: 'tool', tool: 'diagnose_issues', args: {} };
   if (cmd === '/status') return { type: 'tool', tool: 'get_status', args: {} };
   if (cmd === '/sites') return { type: 'tool', tool: 'list_sites', args: {} };
   if (cmd === '/php') return { type: 'tool', tool: 'list_php_versions', args: {} };
-  if (cmd === '/db') return { type: 'tool', tool: 'list_databases', args: {} };
+  if (cmd === '/db' || cmd === '/database') return { type: 'tool', tool: 'list_databases', args: {} };
   if (cmd === '/hosts') return { type: 'tool', tool: 'sync_hosts', args: {} };
   if (cmd === '/backups') return { type: 'tool', tool: 'list_backups', args: {} };
+  if (cmd === '/backup') return { type: 'tool', tool: 'prepare_backup', args: { name: arg1 ? resolveSiteName(arg1, sites) : '' } };
+  if (cmd === '/deploy') return { type: 'tool', tool: 'pre_deploy_check', args: { name: arg1 ? resolveSiteName(arg1, sites) : '' } };
+  if (cmd === '/nasani') return { type: 'tool', tool: 'validate_nasani_project', args: { name: arg1 ? resolveSiteName(arg1, sites) : '' } };
+  if (cmd === '/performance' || cmd === '/perf') return { type: 'tool', tool: 'analyze_performance', args: {} };
+  if (cmd === '/explain') return { type: 'tool', tool: 'get_logs', args: { id: arg1 || 'php', count: 40 } };
   if (cmd === '/help') return buildHelpReply();
   if (cmd === '/logs') {
     const id = ['apache', 'php', 'mysql', 'mariadb', 'mailpit'].includes(arg1.toLowerCase()) ? arg1.toLowerCase() : 'apache';
@@ -1200,25 +1269,26 @@ async function callRemoteLlmOnce(cfg, messages, systemPrompt, options = {}) {
 }
 
 async function callRemoteLlm(cfg, prompt, history = [], contextSummary = '', options = {}) {
-  const systemPrompt = buildLlmSystemPrompt(contextSummary);
+  const systemPrompt = buildLlmSystemPrompt(redactSecrets(contextSummary));
   const messages = [
     ...history.slice(-6).map(item => ({
       role: item.role === 'assistant' ? 'assistant' : 'user',
-      content: String(item.content || '')
+      content: redactSecrets(String(item.content || ''))
     })),
-    { role: 'user', content: prompt }
+    { role: 'user', content: redactSecrets(prompt) }
   ];
-  return callRemoteLlmOnce(cfg, messages, systemPrompt, { ...options, contextSummary });
+  return callRemoteLlmOnce(cfg, messages, systemPrompt, { ...options, contextSummary: redactSecrets(contextSummary) });
 }
 
 async function runRemoteAgent(cfg, prompt, history = [], contextSummary = '', executeTool, options = {}) {
-  const systemPrompt = buildLlmSystemPrompt(contextSummary);
+  const safeContext = redactSecrets(contextSummary);
+  const systemPrompt = buildLlmSystemPrompt(safeContext);
   const messages = [
     ...history.slice(-8).map(item => ({
       role: item.role === 'assistant' ? 'assistant' : 'user',
-      content: String(item.content || '')
+      content: redactSecrets(String(item.content || ''))
     })),
-    { role: 'user', content: prompt }
+    { role: 'user', content: redactSecrets(prompt) }
   ];
   const toolsUsed = [];
   let lastExec = null;
@@ -1309,6 +1379,7 @@ module.exports = {
   resolvePhpRuntime,
   parseLocalIntent,
   parseLocalPlan,
+  redactSecrets,
   buildOpenAiTools,
   buildGeminiTools,
   extractJsonToolCall,

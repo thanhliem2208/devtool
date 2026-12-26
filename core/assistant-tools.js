@@ -551,7 +551,81 @@ function createAssistantExecutor(deps) {
       tool: 'navigate_ui',
       uiAction: args,
       message: args.action === 'open_scaffold' ? 'Đã mở hộp thoại Tạo nhanh dự án.' : `Đã chuyển sang tab ${args.view}.`
-    })
+    }),
+
+    validate_nasani_project: async args => {
+      const nasaniMod = require('./nasani');
+      const st = state();
+      const targetSite = args.name
+        ? (st.sites || []).find(s => s.name === args.name)
+        : (st.sites || []).find(s => s.type === 'nasani') || (st.sites || [])[0];
+      if (!targetSite) {
+        return { type: 'result', tool: 'validate_nasani_project', message: 'Không tìm thấy dự án nào để kiểm tra quy chuẩn NASANICORE.' };
+      }
+      let dbApi = null;
+      try { dbApi = databaseApi(); } catch {}
+      const report = await nasaniMod.validateProject({
+        directory: targetSite.directory,
+        dbApi,
+        dbName: targetSite.dbName || ''
+      });
+      const lines = report.checks.map(c => `• [${c.severity.toUpperCase()}] **${c.title}**: ${c.detail}`);
+      return {
+        type: 'result',
+        tool: 'validate_nasani_project',
+        uiAction: { view: 'nasani' },
+        message: `**Kiểm tra NASANICORE (${targetSite.name}) — Điểm ${report.score}/100**\n${lines.join('\n')}`
+      };
+    },
+
+    pre_deploy_check: async args => {
+      const deployMod = getDeploy();
+      const st = state();
+      const targetSite = args.name
+        ? (st.sites || []).find(s => s.name === args.name)
+        : (st.sites || [])[0];
+      if (!targetSite) {
+        return { type: 'result', tool: 'pre_deploy_check', message: 'Không tìm thấy dự án để kiểm tra trước deploy.' };
+      }
+      const res = deployMod.runPreDeployChecks({ projectDir: targetSite.directory, ftpConfig: {}, options: {}, files: [] });
+      const lines = res.checks.map(c => `• [${c.level.toUpperCase()}] **${c.title}**: ${c.detail}`);
+      return {
+        type: 'result',
+        tool: 'pre_deploy_check',
+        uiAction: { view: 'deploy' },
+        message: `**Kiểm tra trước Deploy (${targetSite.name}):**\n${lines.join('\n')}`
+      };
+    },
+
+    analyze_performance: async () => {
+      const telemetry = require('./telemetry');
+      const sys = telemetry.getSystemMetrics(paths.root || process.cwd());
+      const storage = telemetry.getStorageStats(paths);
+      const mb = v => `${(v / (1024 * 1024)).toFixed(1)} MB`;
+      const gb = v => `${(v / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+      return {
+        type: 'result',
+        tool: 'analyze_performance',
+        message: [
+          '**Phân tích tài nguyên hệ thống:**',
+          `• CPU: **${sys.cpu.percent}%** (${sys.cpu.cores} nhân)`,
+          `• RAM: **${sys.ram.percent}%** (${gb(sys.ram.usedBytes)} / ${gb(sys.ram.totalBytes)})`,
+          `• Ổ đĩa: **${sys.disk.percent}%** (trống ${gb(sys.disk.freeBytes)})`,
+          `• Thư mục \`www\`: ${mb(storage.wwwBytes)} · DB: ${mb(storage.databaseBytes)} · Backup: ${mb(storage.backupsBytes)} · Logs: ${mb(storage.logsBytes)}`
+        ].join('\n')
+      };
+    },
+
+    prepare_backup: async args => {
+      const backupMod = require('./backup');
+      const list = backupMod.listBackups(paths);
+      return {
+        type: 'result',
+        tool: 'prepare_backup',
+        uiAction: { view: 'backup' },
+        message: `Đã mở **Backup Center**${args.name ? ` cho dự án **${args.name}**` : ''}. Hiện có **${list.length}** bản backup đã quản lý.`
+      };
+    }
   };
 
   return async (tool, args = {}, confirmed = false) => {

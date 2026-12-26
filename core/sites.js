@@ -1,6 +1,22 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const ALLOWED_SITE_KEYS = [
+  'name',
+  'path',
+  'php',
+  'docroot',
+  'https',
+  'enabled',
+  'tag',
+  'color',
+  'note',
+  'archived',
+  'lastOpenedAt',
+  'dbName',
+  'deployProfileId'
+];
+
 function validName(name) {
   return typeof name === 'string' && name.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name);
 }
@@ -57,6 +73,41 @@ function isNasaniProject(directory) {
     } catch {}
   }
   return false;
+}
+
+function detectEnvInfo(directory) {
+  const info = { dbDatabase: '', appUrl: '', sitePath: '', environment: '', hasEnv: false };
+  const envFile = path.join(directory, '.env');
+  if (!fs.existsSync(envFile)) return info;
+  info.hasEnv = true;
+  try {
+    const raw = fs.readFileSync(envFile, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      let val = trimmed.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (key === 'DB_DATABASE') info.dbDatabase = val;
+      if (key === 'APP_URL') info.appUrl = val;
+      if (key === 'SITE_PATH') info.sitePath = val;
+      if (key === 'ENVIRONMENT' || key === 'APP_ENV') info.environment = val;
+    }
+  } catch {}
+  return info;
+}
+
+function detectGroup(www, directory) {
+  if (!www || !fs.existsSync(www) || !fs.existsSync(directory)) return 'external';
+  if (!inside(www, directory)) return 'external';
+  const rel = path.relative(fs.realpathSync(www), fs.realpathSync(directory));
+  const parts = rel.split(path.sep).filter(Boolean);
+  if (parts.length >= 2) return parts[0];
+  return 'root';
 }
 
 function buildSite(name, directory, tld = 'test') {
@@ -135,9 +186,7 @@ function load(file, www, tld, defaultPhp) {
       try {
         const directory = resolveSiteDirectory(www, value.path);
         byName.set(name, buildSite(name, directory, tld));
-      } catch {
-        // Bỏ qua site có đường dẫn không còn tồn tại trên đĩa
-      }
+      } catch {}
     }
   }
   return [...byName.values()]
@@ -149,6 +198,8 @@ function load(file, www, tld, defaultPhp) {
       if (value.https !== undefined && typeof value.https !== 'boolean') throw new Error('HTTPS phải là boolean cho site ' + site.name);
       if (value.enabled !== undefined && typeof value.enabled !== 'boolean') throw new Error('Trạng thái site phải là boolean cho site ' + site.name);
       if (value.path !== undefined && typeof value.path !== 'string') throw new Error('Đường dẫn site không hợp lệ cho site ' + site.name);
+      const envInfo = detectEnvInfo(site.directory);
+      const adminPath = site.type === 'wordpress' ? '/wp-admin' : (site.type === 'nasani' || site.type === 'laravel') ? '/admin' : '';
       return {
         ...site,
         php: value.php || defaultPhp,
@@ -157,6 +208,19 @@ function load(file, www, tld, defaultPhp) {
         pathOverride: value.path || '',
         https: value.https === true,
         enabled: value.enabled !== false,
+        tag: typeof value.tag === 'string' ? value.tag : '',
+        color: typeof value.color === 'string' ? value.color : '',
+        note: typeof value.note === 'string' ? value.note : '',
+        archived: value.archived === true,
+        lastOpenedAt: typeof value.lastOpenedAt === 'string' ? value.lastOpenedAt : '',
+        deployProfileId: typeof value.deployProfileId === 'string' ? value.deployProfileId : '',
+        detectedDb: envInfo.dbDatabase || '',
+        dbName: (typeof value.dbName === 'string' && value.dbName) || envInfo.dbDatabase || '',
+        hasEnv: envInfo.hasEnv,
+        appUrl: envInfo.appUrl || '',
+        group: detectGroup(www, site.directory),
+        adminPath,
+        hasGit: fs.existsSync(path.join(site.directory, '.git')),
         docroot: value.docroot ? resolveDocroot(site.directory, value.docroot) : resolveDocroot(site.directory, path.relative(site.directory, site.docroot))
       };
     });
@@ -175,7 +239,9 @@ function save(file, sites) {
 }
 
 function set(file, www, settings, services, value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['name', 'path', 'php', 'docroot', 'https', 'enabled'].includes(key))) throw new Error('Cấu hình site không hợp lệ.');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !ALLOWED_SITE_KEYS.includes(key))) {
+    throw new Error('Cấu hình site không hợp lệ.');
+  }
   if (!validName(value.name) || ['__proto__', 'constructor', 'prototype'].includes(value.name)) throw new Error('Tên site không hợp lệ.');
   const existing = load(file, www, settings.tld, settings.phpRuntime).find(item => item.name === value.name);
   let customDir = '';
@@ -194,9 +260,18 @@ function set(file, www, settings, services, value) {
     if (customDir) next.path = formatStoredPath(www, customDir);
     else delete next.path;
   }
-  for (const key of ['php', 'docroot']) if (value[key] !== undefined) { if (value[key]) next[key] = value[key]; else delete next[key]; }
-  if (value.https !== undefined) { if (typeof value.https !== 'boolean') throw new Error('HTTPS phải là boolean.'); next.https = value.https; }
-  if (value.enabled !== undefined) { if (typeof value.enabled !== 'boolean') throw new Error('Trạng thái site phải là boolean.'); next.enabled = value.enabled; }
+  for (const key of ['php', 'docroot', 'tag', 'color', 'note', 'lastOpenedAt', 'dbName', 'deployProfileId']) {
+    if (value[key] !== undefined) {
+      if (value[key]) next[key] = String(value[key]).slice(0, key === 'note' ? 1000 : 256);
+      else delete next[key];
+    }
+  }
+  for (const key of ['https', 'enabled', 'archived']) {
+    if (value[key] !== undefined) {
+      if (typeof value[key] !== 'boolean') throw new Error(`${key} phải là boolean.`);
+      next[key] = value[key];
+    }
+  }
   Object.defineProperty(configured, site.name, { value: next, enumerable: true, configurable: true, writable: true });
   const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
   save(file, configured);
@@ -236,4 +311,20 @@ function create(www, value) {
   return { name, directory };
 }
 
-module.exports = { validName, normalizeSiteName, resolveSiteDirectory, formatStoredPath, scanSites, load, applyHttps, save, set, remove, create, resolveDocroot, clearSiteCache };
+module.exports = {
+  validName,
+  normalizeSiteName,
+  resolveSiteDirectory,
+  formatStoredPath,
+  detectEnvInfo,
+  isNasaniProject,
+  scanSites,
+  load,
+  applyHttps,
+  save,
+  set,
+  remove,
+  create,
+  resolveDocroot,
+  clearSiteCache
+};

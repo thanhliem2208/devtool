@@ -17,11 +17,26 @@ class ServiceManager {
     this.states = new Map();
     this.children = new Map();
     this.loggers = new Map();
+    this.startedAt = new Map();
+    this.crashCounts = new Map();
     this.onSpawn = options.onSpawn;
+    this.onCrash = options.onCrash;
     for (const service of this.services.values ? this.services.values() : this.services) this.states.set(service.id, 'stopped');
   }
 
   state(id) { return this.states.get(id) ?? 'missing'; }
+
+  getServiceRuntime(id) {
+    const child = this.children.get(id);
+    const startedAt = this.startedAt.get(id) || null;
+    const uptimeSec = startedAt && this.state(id) === 'running' ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0;
+    return {
+      pid: child && child.exitCode === null ? child.pid : null,
+      startedAt,
+      uptimeSec,
+      crashCount: this.crashCounts.get(id) || 0
+    };
+  }
 
   async start(id, variables = {}) {
     const service = this.services.get ? this.services.get(id) : this.services.find(item => item.id === id);
@@ -64,8 +79,26 @@ class ServiceManager {
       this.children.set(id, child);
       child.stdout?.on('data', data => logger.write(data));
       child.stderr?.on('data', data => logger.write(data));
-      child.once('error', error => { logger.write(error.message); this.states.set(id, 'error'); });
-      child.once('exit', code => { this.children.delete(id); if (this.state(id) !== 'stopping') this.states.set(id, code === 0 ? 'stopped' : 'error'); });
+      child.once('error', error => {
+        logger.write(error.message);
+        this.states.set(id, 'error');
+        this.startedAt.delete(id);
+      });
+      child.once('exit', code => {
+        const wasStartingOrRunning = this.state(id) === 'running';
+        this.children.delete(id);
+        this.startedAt.delete(id);
+        if (this.state(id) !== 'stopping') {
+          const crashed = code !== 0 && code !== null;
+          this.states.set(id, code === 0 ? 'stopped' : 'error');
+          if (crashed && wasStartingOrRunning) {
+            this.crashCounts.set(id, (this.crashCounts.get(id) || 0) + 1);
+            if (typeof this.onCrash === 'function') {
+              try { this.onCrash(id, code); } catch {}
+            }
+          }
+        }
+      });
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       if (this.onSpawn) await this.onSpawn();
       if (service.port) await Promise.race([
@@ -75,11 +108,13 @@ class ServiceManager {
       else await new Promise(resolve => setTimeout(resolve, service.settleMs ?? 100));
       if (child.exitCode !== null) throw new Error(`${id} exited before startup`);
       this.states.set(id, 'running');
+      this.startedAt.set(id, Date.now());
       if (id === 'apache') this.apacheConfig = apacheConfig;
       return this.state(id);
     } catch (error) {
       await this.stop(id).catch(() => {});
       this.states.set(id, 'error');
+      this.startedAt.delete(id);
       throw error;
     }
   }
@@ -92,6 +127,7 @@ class ServiceManager {
     if (service?.stop) await this.runCommand(service.stop, service, { ...this.variables, ...variables, root: this.paths.root, data: this.paths.data, runtime: this.paths.runtime, logs: this.paths.logs, bin: this.paths.bin, www: this.paths.www }, this.loggers.get(id) ?? createLogger(this.paths.logs, id)).catch(error => this.loggers.get(id)?.write(error.message));
     if (child.pid && child.exitCode === null) await terminateProcess(child, service?.stopTimeout ?? 5000);
     this.children.delete(id);
+    this.startedAt.delete(id);
     this.states.set(id, 'stopped');
     return this.state(id);
   }

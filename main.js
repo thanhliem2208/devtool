@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, ipcMain, shell, Menu, Tray, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, Tray, dialog, Notification } = require('electron');
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-component-update');
@@ -36,6 +36,9 @@ const { createDatabaseApi, backupFilename, connectionOptions } = require('./core
 const { prepareCertificates, existingCertificates, trustCA } = require('./core/ssl');
 const { runHealth } = require('./core/health');
 const { cleanupOrphans, rememberProcesses } = require('./core/ports');
+const { registerExtraIpc } = require('./core/ipc-extra');
+const activityMod = require('./core/activity');
+const terminalHub = require('./core/terminal-hub');
 
 let installerMod, scaffoldMod, profileMod, terminalMod, multilangMod, assistantMod, assistantToolsMod, deployMod;
 const getInstaller = () => (installerMod ??= require('./core/installer'));
@@ -435,28 +438,33 @@ function registerIpc() {
     const next = { ...settings, ...value };
     validateSettings(next);
 
-    const vipOnlyChange = Object.keys(next).every(k => ['vipKey'].includes(k) || JSON.stringify(next[k]) === JSON.stringify(settings[k]));
-    if (!vipOnlyChange && manager.children.size) {
+    const uiOnlyKeys = new Set(['vipKey', 'theme', 'compactMode', 'sidebarCollapsed', 'pinnedNav', 'defaultEditor', 'customEditorPath', 'autoRestartServices', 'backupRetention', 'lastView']);
+    const changedKeys = Object.keys(next).filter(k => JSON.stringify(next[k]) !== JSON.stringify(settings[k]));
+    const uiOnlyChange = changedKeys.every(k => uiOnlyKeys.has(k));
+    const vipChanged = changedKeys.includes('vipKey') || changedKeys.includes('vipVerifyUrl');
+    if (!uiOnlyChange && manager.children.size) {
       throw new Error('Dừng dịch vụ trước khi đổi cài đặt.');
     }
 
-    const trimmedKey = String(next.vipKey || '').trim();
-    const onlineUrl = String(next.vipVerifyUrl || VIP_ONLINE_VERIFY_URL || '').trim();
-    if (!trimmedKey) {
-      vipCache = null;
-      fs.rmSync(vipCacheFile, { force: true });
-    } else if (isValidOfflineVipKey(trimmedKey)) {
-      vipCache = null;
-      fs.rmSync(vipCacheFile, { force: true });
-    } else if (onlineUrl) {
-      vipCache = await verifyOnlineVipKey(trimmedKey, onlineUrl, vipCacheFile);
-    } else {
-      vipCache = null;
-      fs.rmSync(vipCacheFile, { force: true });
-      throw new Error('Key VIP không hợp lệ.');
+    if (vipChanged) {
+      const trimmedKey = String(next.vipKey || '').trim();
+      const onlineUrl = String(next.vipVerifyUrl || VIP_ONLINE_VERIFY_URL || '').trim();
+      if (!trimmedKey) {
+        vipCache = null;
+        fs.rmSync(vipCacheFile, { force: true });
+      } else if (isValidOfflineVipKey(trimmedKey)) {
+        vipCache = null;
+        fs.rmSync(vipCacheFile, { force: true });
+      } else if (onlineUrl) {
+        vipCache = await verifyOnlineVipKey(trimmedKey, onlineUrl, vipCacheFile);
+      } else {
+        vipCache = null;
+        fs.rmSync(vipCacheFile, { force: true });
+        throw new Error('Key VIP không hợp lệ.');
+      }
     }
 
-    if (!vipOnlyChange) {
+    if (!uiOnlyChange) {
       if (services.get(next.phpRuntime)?.kind !== 'php') throw new Error('Chọn phiên bản PHP đã đăng ký.');
       const databaseService = services.get(next.databaseServer);
       if (databaseService?.kind !== 'mysql-compatible' || (next.databaseServer !== settings.databaseServer && !fs.existsSync(resolveCommand(databaseService, next, root).exe))) throw new Error('Cài kiểu máy chủ đã chọn trước khi lưu.');
@@ -558,6 +566,7 @@ function registerIpc() {
       projectName: value?.projectName || '',
       sourceType: value?.sourceType || 'folder',
       sourcePath: value?.sourcePath || '',
+      gitUrl: value?.gitUrl || '',
       speedMode: value?.speedMode || 'turbo',
       overwrite: Boolean(value?.overwrite),
       overwriteDb: Boolean(value?.overwriteDb),
@@ -565,13 +574,18 @@ function registerIpc() {
       dbApi: value?.dbMode && value.dbMode !== 'none' ? databaseApi() : null,
       dbName: value?.dbName || '',
       dbMode: value?.dbMode || 'none',
-      sqlFile: value?.sqlFile || ''
+      sqlFile: value?.sqlFile || '',
+      cloneFromDb: value?.cloneFromDb || '',
+      onProgress: p => send('scaffold-progress', p)
     });
     sites.set(paths.sites, paths.www, settings, services, {
       name: result.siteName,
       ...(result.parent ? { path: result.destDir } : {}),
+      ...(value?.phpRuntime ? { php: value.phpRuntime } : {}),
+      ...(typeof value?.https === 'boolean' ? { https: value.https } : {}),
       enabled: false
     });
+    activityMod.appendActivity(paths.activity, { category: 'scaffold', action: 'Tạo nhanh dự án', target: result.siteName, status: 'ok' });
     const list = sites.applyHttps(sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime), settings);
     await prepareCertificates(paths, list);
     regenerateVhosts();
@@ -592,11 +606,15 @@ function registerIpc() {
     if (!fs.existsSync(file)) throw new Error('Chưa tìm thấy tệp ' + key + '. Hãy cài đặt hoặc chạy dịch vụ trước.');
     return shell.openPath(file);
   }));
-  ipcMain.handle('open:site', respond(name => {
+  function siteDirectory(name) {
     if (typeof name !== 'string' || !sites.validName(name)) throw new Error('Tên site không hợp lệ.');
     const site = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(item => item.name === name);
     if (!site) throw new Error('Không tìm thấy site.');
-    const error = shell.openPath(site.directory);
+    return site.directory;
+  }
+  ipcMain.handle('open:editor', respond(name => require('./core/editor').openInCode(siteDirectory(name), settings)));
+  ipcMain.handle('open:site', respond(name => {
+    const error = shell.openPath(siteDirectory(name));
     return error.then(message => { if (message) throw new Error(message); });
   }));
   ipcMain.handle('terminal:open', respond(name => {
@@ -857,6 +875,26 @@ function registerIpc() {
         signal: deployAbortController.signal,
         onProgress: progress => send('deploy-progress', progress)
       });
+      getDeploy().appendDeployHistory(paths.deployHistory, {
+        project: path.basename(req.projectDir),
+        projectDir: req.projectDir,
+        profileId: req.profileId || '',
+        profileName: req.ftpConfig?.name || req.ftpConfig?.host || '',
+        environment: req.ftpConfig?.environment || 'demo',
+        mode: opts.quickMode || (opts.incremental ? 'changed' : 'full'),
+        uploadedFiles: Number(res.uploadedCount || res.uploaded?.length || 0),
+        failedFiles: res.failedFiles || [],
+        dbSynced: Boolean(opts.exportDb && opts.autoImportDb),
+        demoUrl: req.ftpConfig?.demoUrl || '',
+        durationMs: Number(res.durationMs || 0),
+        status: (res.failedFiles?.length || 0) > 0 ? 'partial' : 'ok'
+      });
+      activityMod.appendActivity(paths.activity, { category: 'deploy', action: 'Deploy Hosting', target: path.basename(req.projectDir), status: 'ok' });
+      try {
+        if (Notification.isSupported() && (!windowInstance || !windowInstance.isFocused())) {
+          new Notification({ title: 'MyStack Deploy hoàn tất', body: `Đã đẩy ${path.basename(req.projectDir)} lên host.` }).show();
+        }
+      } catch {}
       return {
         ...res,
         exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
@@ -883,6 +921,26 @@ function registerIpc() {
         signal: deployAbortController.signal,
         onProgress: progress => send('deploy-progress', progress)
       });
+      getDeploy().appendDeployHistory(paths.deployHistory, {
+        project: path.basename(req.projectDir),
+        projectDir: req.projectDir,
+        profileId: req.profileId || '',
+        profileName: req.ftpConfig?.name || req.ftpConfig?.host || '',
+        environment: req.ftpConfig?.environment || 'demo',
+        mode: opts.quickMode || (opts.incremental ? 'changed' : 'full'),
+        uploadedFiles: Number(res.uploadedCount || res.uploaded?.length || 0),
+        failedFiles: res.failedFiles || [],
+        dbSynced: Boolean(opts.exportDb && opts.autoImportDb),
+        demoUrl: req.ftpConfig?.demoUrl || '',
+        durationMs: Number(res.durationMs || 0),
+        status: (res.failedFiles?.length || 0) > 0 ? 'partial' : 'ok'
+      });
+      activityMod.appendActivity(paths.activity, { category: 'deploy', action: 'Deploy Hosting', target: path.basename(req.projectDir), status: 'ok' });
+      try {
+        if (Notification.isSupported() && (!windowInstance || !windowInstance.isFocused())) {
+          new Notification({ title: 'MyStack Deploy hoàn tất', body: `Đã đẩy ${path.basename(req.projectDir)} lên host.` }).show();
+        }
+      } catch {}
       return {
         ...res,
         exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
@@ -921,6 +979,25 @@ function registerIpc() {
     }
   }));
   ipcMain.handle('quit', respond(() => { app.quit(); }));
+  registerExtraIpc({
+    ipcMain,
+    respond,
+    exclusive,
+    send,
+    getWindow: () => windowInstance,
+    paths,
+    root,
+    settings,
+    getServices: () => services,
+    getRegistry: () => registry,
+    manager,
+    sites,
+    databaseApi,
+    getConfigPathMap,
+    getDeploy,
+    requireVip,
+    saveSettings
+  });
 }
 function syncLoginItem(enabled) {
   if (process.platform !== 'win32' && process.platform !== 'darwin') return;
@@ -965,7 +1042,23 @@ else {
     paths.ensureData(); settings = loadSettings(paths.settings); vipCache = loadVipCache(path.join(paths.data, 'vip-license.json')); migrateAllLegacyDirs(); syncLoginItem(settings.launchAtLogin); registry = loadRegistry(paths);
     services = new Map(registry.services.map(service => [service.id, service]));
     try { await cleanupOrphans(paths.processes, paths.bin); } catch (error) { throw new Error('Không dọn được tiến trình cũ. Đóng các tiến trình MyStack còn chạy rồi mở lại: ' + error.message); }
-    manager = new ServiceManager({ paths, services, variables: settings, onSpawn: trackProcesses });
+    manager = new ServiceManager({
+      paths,
+      services,
+      variables: settings,
+      onSpawn: trackProcesses,
+      onCrash: (id, code) => {
+        activityMod.appendActivity(paths.activity, { category: 'service', action: 'Dịch vụ bị crash', target: `${id} (code ${code})`, status: 'error' });
+        send('notice', `Dịch vụ ${id} đã dừng đột ngột (mã ${code}).`);
+        if (settings.autoRestartServices && !quitting) {
+          setTimeout(() => {
+            if (!quitting && manager.state(id) === 'error') {
+              startService(id).catch(() => {});
+            }
+          }, 2000);
+        }
+      }
+    });
     registerIpc(); createTray();
     if (!settings.startMinimized || !tray) createWindow();
     timer = setInterval(() => {
@@ -996,7 +1089,7 @@ else {
     if (quitting) return;
     event.preventDefault();
     if (busy) { showWindow(); send('notice', 'Đợi thao tác hiện tại hoàn tất trước khi thoát.'); return; }
-    quitting = true; clearInterval(timer); clearInterval(processTimer);
+    quitting = true; clearInterval(timer); clearInterval(processTimer); terminalHub.closeAllSessions();
     Promise.resolve(manager?.stopAll()).then(async () => { await tracking; await cleanupOrphans(paths.processes, paths.bin); quitReady = true; tray?.destroy(); app.quit(); }).catch(error => { quitting = false; dialog.showErrorBox('Không thể dừng dịch vụ', error.message); showWindow(); });
   });
   app.on('window-all-closed', () => { if (!tray || !settings.closeToTray) app.quit(); });

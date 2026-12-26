@@ -77,7 +77,8 @@ function upsertProfile(file, raw) {
   const item = {
     id,
     name: String(raw.name || raw.host || 'Host Demo').trim(),
-    protocol: raw.protocol === 'ftps' ? 'ftps' : 'ftp',
+    protocol: ['ftp', 'ftps', 'sftp'].includes(raw.protocol) ? raw.protocol : 'ftp',
+    environment: ['demo', 'staging', 'production'].includes(raw.environment) ? raw.environment : 'demo',
     host: String(raw.host || '').trim(),
     port: Number(raw.port) || 21,
     user: String(raw.user || '').trim(),
@@ -1508,6 +1509,234 @@ async function syncDatabaseToHost({ projectDir = '', ftpConfig = {}, dbConfig = 
   }
 }
 
+function filterByQuickMode(files = [], mode = 'full') {
+  const list = Array.isArray(files) ? files : [];
+  if (mode === 'database') return [];
+  if (mode === 'assets') {
+    return list.filter(item => {
+      const rel = String(item.relPath || item).replaceAll('\\', '/').toLowerCase();
+      if (rel.startsWith('upload/') || rel.startsWith('public/upload/')) return false;
+      return /\.(css|js|scss|blade\.php|html|htm|svg|woff2?)$/.test(rel)
+        || rel.startsWith('assets/')
+        || rel.startsWith('public/assets/')
+        || rel.startsWith('resources/views/')
+        || rel.startsWith('src/views/');
+    });
+  }
+  if (mode === 'upload') {
+    return list.filter(item => {
+      const rel = String(item.relPath || item).replaceAll('\\', '/').toLowerCase();
+      return rel.startsWith('upload/') || rel.startsWith('public/upload/');
+    });
+  }
+  return list;
+}
+
+function runPreDeployChecks({ projectDir = '', ftpConfig = {}, dbConfig = {}, options = {}, files = [] } = {}) {
+  const checks = [];
+  const hasFtp = Boolean(String(ftpConfig.host || '').trim() && String(ftpConfig.user || '').trim());
+  checks.push({
+    id: 'ftp-config',
+    level: hasFtp ? 'ok' : 'error',
+    title: 'Thông tin kết nối host',
+    detail: hasFtp ? `${String(ftpConfig.protocol || 'ftp').toUpperCase()} ${ftpConfig.host}:${ftpConfig.port || 21}` : 'Chưa nhập Host hoặc User FTP.'
+  });
+  const remotePath = String(ftpConfig.remotePath || '').trim();
+  checks.push({
+    id: 'remote-dir',
+    level: remotePath.startsWith('/') ? 'ok' : 'warn',
+    title: 'Thư mục đích trên host',
+    detail: remotePath || 'Chưa thiết lập thư mục đích.'
+  });
+  const envFile = projectDir ? path.join(projectDir, '.env') : '';
+  const hasEnv = Boolean(envFile && fs.existsSync(envFile));
+  let envVars = {};
+  if (hasEnv) {
+    try { envVars = parseEnvValues(fs.readFileSync(envFile, 'utf8')); } catch {}
+  }
+  checks.push({
+    id: 'env-file',
+    level: hasEnv ? 'ok' : 'warn',
+    title: 'Tệp cấu hình .env',
+    detail: hasEnv ? 'Đã tìm thấy .env.' : 'Không có .env trong dự án.'
+  });
+  if (hasEnv) {
+    const isDev = /dev|local|debug/i.test(envVars.ENVIRONMENT || envVars.APP_ENV || '');
+    const isLocalUrl = /localhost|127\.0\.0\.1|\.test\b/i.test(envVars.APP_URL || '');
+    checks.push({
+      id: 'env-prod',
+      level: options.autoEnv ? 'ok' : (isDev || isLocalUrl ? 'warn' : 'ok'),
+      title: 'Cấu hình môi trường production',
+      detail: options.autoEnv
+        ? 'Sẽ tự động cập nhật APP_URL và thông số DB khi deploy.'
+        : (isDev || isLocalUrl ? 'APP_URL/ENVIRONMENT đang là cấu hình local.' : 'APP_URL sẵn sàng.')
+    });
+  }
+  const sensitive = [];
+  let totalBytes = 0;
+  for (const item of (files || [])) {
+    const rel = String(item.relPath || item).replaceAll('\\', '/');
+    totalBytes += Number(item.size || 0);
+    if (/(^|\/)(\.git|id_rsa|.*\.pem|.*\.key|.*\.sql\.bak|phpinfo\.php)$/i.test(rel)) {
+      sensitive.push(rel);
+    }
+  }
+  checks.push({
+    id: 'sensitive-files',
+    level: sensitive.length ? 'warn' : 'ok',
+    title: 'Kiểm tra tệp nhạy cảm / .git',
+    detail: sensitive.length ? `Phát hiện ${sensitive.length} tệp cần lưu ý: ${sensitive.slice(0, 5).join(', ')}` : 'Không có tệp nhạy cảm trong danh sách upload.'
+  });
+  checks.push({
+    id: 'upload-size',
+    level: totalBytes > 250 * 1024 * 1024 ? 'warn' : 'ok',
+    title: 'Tổng dung lượng upload',
+    detail: `${(files || []).length} tệp · ${(totalBytes / (1024 * 1024)).toFixed(2)} MB`
+  });
+  return {
+    ok: !checks.some(c => c.level === 'error'),
+    warnings: checks.filter(c => c.level === 'warn').length,
+    errors: checks.filter(c => c.level === 'error').length,
+    totalBytes,
+    fileCount: (files || []).length,
+    checks
+  };
+}
+
+function compareLocalRemote({ files = [], manifest = null } = {}) {
+  const prev = manifest?.files && typeof manifest.files === 'object' ? manifest.files : {};
+  const added = [];
+  const overwrite = [];
+  const unchanged = [];
+  for (const item of files) {
+    const rel = String(item.relPath || '').replaceAll('\\', '/');
+    if (!rel) continue;
+    const old = prev[rel];
+    if (!old) {
+      added.push({ relPath: rel, size: Number(item.size || 0), reason: 'new' });
+    } else if (old.size !== item.size || old.mtimeMs !== item.mtimeMs) {
+      overwrite.push({ relPath: rel, size: Number(item.size || 0), reason: 'modified' });
+    } else {
+      unchanged.push({ relPath: rel, size: Number(item.size || 0), reason: 'unchanged' });
+    }
+  }
+  return { added, overwrite, unchanged, summary: { added: added.length, overwrite: overwrite.length, unchanged: unchanged.length } };
+}
+
+function loadDeployHistory(file) {
+  if (!file || !fs.existsSync(file)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendDeployHistory(file, record = {}) {
+  if (!file) return null;
+  const list = loadDeployHistory(file);
+  const item = {
+    id: record.id || `dep_${Date.now()}`,
+    at: new Date().toISOString(),
+    project: String(record.project || ''),
+    projectDir: String(record.projectDir || ''),
+    profileId: String(record.profileId || ''),
+    profileName: String(record.profileName || ''),
+    environment: String(record.environment || 'demo'),
+    mode: String(record.mode || 'full'),
+    uploadedFiles: Number(record.uploadedFiles || 0),
+    failedFiles: Array.isArray(record.failedFiles) ? record.failedFiles : [],
+    dbSynced: Boolean(record.dbSynced),
+    backupDir: String(record.backupDir || ''),
+    demoUrl: String(record.demoUrl || ''),
+    durationMs: Number(record.durationMs || 0),
+    status: record.status === 'error' ? 'error' : (record.status === 'partial' ? 'partial' : 'ok'),
+    detail: String(record.detail || '').slice(0, 400)
+  };
+  list.unshift(item);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(list.slice(0, 100), null, 2)}\n`, 'utf8');
+  return item;
+}
+
+function saveDeploySession(sessionsDir, session = {}) {
+  if (!sessionsDir || !session.id) return null;
+  fs.mkdirSync(sessionsDir, { recursive: true });
+  const file = path.join(sessionsDir, `${session.id}.json`);
+  fs.writeFileSync(file, `${JSON.stringify(session, null, 2)}\n`, 'utf8');
+  return session;
+}
+
+function loadDeploySession(sessionsDir, id) {
+  if (!sessionsDir || !id) return null;
+  const file = path.join(sessionsDir, `${id}.json`);
+  if (!fs.existsSync(file)) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function listDeploySessions(sessionsDir) {
+  if (!sessionsDir || !fs.existsSync(sessionsDir)) return [];
+  return fs.readdirSync(sessionsDir)
+    .filter(f => f.endsWith('.json'))
+    .map(f => {
+      try { return JSON.parse(fs.readFileSync(path.join(sessionsDir, f), 'utf8')); } catch { return null; }
+    })
+    .filter(Boolean)
+    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+}
+
+async function verifyDeployedUrl(url) {
+  const target = String(url || '').trim();
+  if (!/^https?:\/\//i.test(target)) throw new Error('URL kiểm tra không hợp lệ.');
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(target, { method: 'GET', redirect: 'follow', signal: controller.signal });
+    const body = await res.text();
+    const hasFatal = /Fatal error:|Parse error:|Uncaught (?:Error|Exception)/i.test(body.slice(0, 4000));
+    return {
+      url: target,
+      status: res.status,
+      ok: res.ok && !hasFatal,
+      hasFatal,
+      latencyMs: Date.now() - started,
+      finalUrl: res.url
+    };
+  } catch (err) {
+    return { url: target, status: 0, ok: false, hasFatal: false, latencyMs: Date.now() - started, error: err.message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function rollbackDeploy({ deployId, ftpConfig, backupsDir, onProgress }) {
+  const dir = path.join(backupsDir, String(deployId || ''));
+  const metaPath = path.join(dir, 'backup-meta.json');
+  if (!fs.existsSync(metaPath)) throw new Error('Không tìm thấy bản sao lưu remote để khôi phục.');
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  const remoteBase = path.posix.normalize('/' + String(meta.remoteBase || ftpConfig.remotePath || '/public_html').replace(/\\/g, '/')).replace(/\/+$/, '') || '/';
+  const files = Array.isArray(meta.files) ? meta.files : [];
+  const client = new FtpClient(ftpConfig);
+  try {
+    await client.connect();
+    let done = 0;
+    for (const rel of files) {
+      const localBackup = path.join(dir, rel);
+      if (!fs.existsSync(localBackup)) continue;
+      const remoteFile = path.posix.join(remoteBase, rel.replaceAll('\\', '/'));
+      await client.ensureDir(path.posix.dirname(remoteFile));
+      await client.uploadFile(localBackup, remoteFile);
+      done += 1;
+      onProgress?.({ stage: 'rollback', done, total: files.length, percent: Math.round((done / Math.max(1, files.length)) * 100), file: rel });
+    }
+    return { deployId, restoredCount: done };
+  } finally {
+    await client.close();
+  }
+}
+
 module.exports = {
   loadProfiles,
   upsertProfile,
@@ -1523,6 +1752,16 @@ module.exports = {
   loadManifest,
   saveManifest,
   filterIncrementalFiles,
+  filterByQuickMode,
+  runPreDeployChecks,
+  compareLocalRemote,
+  loadDeployHistory,
+  appendDeployHistory,
+  saveDeploySession,
+  loadDeploySession,
+  listDeploySessions,
+  verifyDeployedUrl,
+  rollbackDeploy,
   previewDeploy,
   testFtpConnection,
   listRemoteDirectory,

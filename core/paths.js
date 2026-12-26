@@ -16,13 +16,34 @@ function createPaths(root, bundledRoot = root) {
     settings: path.join(base, 'data', 'settings.json'),
     sites: path.join(base, 'data', 'sites.json'),
     processes: path.join(base, 'data', 'processes.json'),
+    activity: path.join(base, 'data', 'activity.json'),
+    presets: path.join(base, 'data', 'scaffold-presets.json'),
+    dbHistory: path.join(base, 'data', 'db-history.json'),
+    deployHistory: path.join(base, 'data', 'deploy-history.json'),
+    deployBackups: path.join(base, 'data', 'deploy-backups'),
+    deploySessions: path.join(base, 'data', 'deploy-sessions'),
+    terminalCommands: path.join(base, 'data', 'terminal-commands.json'),
+    backupSchedule: path.join(base, 'data', 'backup-schedule.json'),
     backups: path.join(base, 'data', 'backups'),
+    backupRegistry: path.join(base, 'data', 'backups', 'registry.json'),
     downloads: path.join(base, 'data', 'downloads'),
     sqlSamples: path.join(base, 'data', 'sql_samples'),
     tmp: path.join(base, 'data', 'tmp')
   };
   paths.ensureData = () => {
-    for (const directory of [paths.bin, paths.data, paths.www, paths.runtime, paths.logs, paths.backups, paths.downloads, paths.sqlSamples, paths.tmp]) fs.mkdirSync(directory, { recursive: true });
+    for (const directory of [
+      paths.bin,
+      paths.data,
+      paths.www,
+      paths.runtime,
+      paths.logs,
+      paths.backups,
+      paths.deployBackups,
+      paths.deploySessions,
+      paths.downloads,
+      paths.sqlSamples,
+      paths.tmp
+    ]) fs.mkdirSync(directory, { recursive: true });
     return paths;
   };
   return paths;

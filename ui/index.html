@@ -1,101 +1,159 @@
 <!doctype html>
-<html class="document" lang="vi">
+<html class="document" lang="vi" data-theme="dark">
 <head class="document__head">
   <meta class="document__meta" charset="utf-8">
   <meta class="document__meta" name="viewport" content="width=device-width, initial-scale=1">
   <meta class="document__meta" http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title class="document__title">MyStack</title>
+  <title class="document__title">MyStack 1.0</title>
   <link class="document__style" rel="stylesheet" href="style.css">
   <link class="document__style" rel="stylesheet" href="media.css">
 </head>
-<body class="workspace">
+<body class="workspace" data-sidebar="expanded">
   <div class="window-drag" aria-hidden="true"></div>
   <aside class="sidebar">
-    <div class="brand">
-      <span class="brand__mark" aria-hidden="true"></span>
-      <div class="brand__meta">
-        <strong class="brand__name">MyStack</strong>
-        <span class="brand__sub">Local Dev Suite</span>
+    <div class="sidebar__head-row">
+      <div class="brand">
+        <span class="brand__mark" aria-hidden="true"></span>
+        <div class="brand__meta">
+          <strong class="brand__name">MyStack</strong>
+          <span class="brand__sub">Developer Workspace</span>
+        </div>
+        <span class="brand__badge">v1.0</span>
       </div>
-      <span class="brand__badge">v0.4.1</span>
+      <button class="sidebar__collapse-btn" id="sidebar-collapse-btn" type="button" aria-expanded="true" title="Thu gọn sidebar">«</button>
     </div>
 
     <nav class="navigation" aria-label="Điều hướng chính">
-      <button class="navigation__item navigation__item--current" type="button" data-view="services" aria-current="page">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect class="icon__shape" x="3" y="3" width="7" height="7" rx="1.5"></rect>
-          <rect class="icon__shape" x="14" y="3" width="7" height="7" rx="1.5"></rect>
-          <rect class="icon__shape" x="3" y="14" width="7" height="7" rx="1.5"></rect>
-          <rect class="icon__shape" x="14" y="14" width="7" height="7" rx="1.5"></rect>
-        </svg>
-        <span class="navigation__label">Dịch vụ</span>
-        <span class="navigation__pill navigation__pill--live" id="nav-running-count">0</span>
-      </button>
-      <button class="navigation__item" type="button" data-view="sites">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle class="icon__shape" cx="12" cy="12" r="9"></circle>
-          <path class="icon__shape" d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"></path>
-        </svg>
-        <span class="navigation__label">Sites</span>
-        <span class="navigation__pill" id="nav-sites-count">0</span>
-      </button>
-      <button class="navigation__item" type="button" data-view="databases">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <ellipse class="icon__shape" cx="12" cy="5" rx="8" ry="3"></ellipse>
-          <path class="icon__shape" d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
-          <path class="icon__shape" d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"></path>
-        </svg>
-        <span class="navigation__label">Cơ sở dữ liệu</span>
-      </button>
-      <button class="navigation__item" type="button" data-view="multilang">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path class="icon__shape" d="M5 8l6 6"></path>
-          <path class="icon__shape" d="M4 14l6-6 2-3"></path>
-          <path class="icon__shape" d="M2 5h12"></path>
-          <path class="icon__shape" d="M7 2h1"></path>
-          <path class="icon__shape" d="M22 22l-5-10-5 10"></path>
-          <path class="icon__shape" d="M14 18h6"></path>
-        </svg>
-        <span class="navigation__label">Đa ngôn ngữ</span>
-      </button>
-      <button class="navigation__item" type="button" data-view="deploy">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path class="icon__shape" d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-          <polyline class="icon__shape" points="17 8 12 3 7 8"></polyline>
-          <line class="icon__shape" x1="12" y1="3" x2="12" y2="15"></line>
-        </svg>
-        <span class="navigation__label">Deploy FTP</span>
-      </button>
-      <button class="navigation__item" type="button" data-view="assistant">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path class="icon__shape" d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path>
-          <path class="icon__shape" d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"></path>
-        </svg>
-        <span class="navigation__label">Trợ lý AI</span>
-      </button>
-      <button class="navigation__item" type="button" data-view="tools">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline class="icon__shape" points="4 17 10 11 4 5"></polyline>
-          <line class="icon__shape" x1="12" y1="19" x2="20" y2="19"></line>
-        </svg>
-        <span class="navigation__label">Công cụ</span>
-      </button>
-      <button class="navigation__item" type="button" data-view="logs">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path class="icon__shape" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-          <polyline class="icon__shape" points="14 2 14 8 20 8"></polyline>
-          <line class="icon__shape" x1="8" y1="13" x2="16" y2="13"></line>
-          <line class="icon__shape" x1="8" y1="17" x2="13" y2="17"></line>
-        </svg>
-        <span class="navigation__label">Nhật ký</span>
-      </button>
-      <button class="navigation__item" type="button" data-view="settings">
-        <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle class="icon__shape" cx="12" cy="12" r="3"></circle>
-          <path class="icon__shape" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.72 0-1.25.4-1.51 1z"></path>
-        </svg>
-        <span class="navigation__label">Cài đặt</span>
-      </button>
+      <div class="nav-group" id="nav-pinned-group" hidden>
+        <span class="nav-group__label">Đã ghim</span>
+        <div class="nav-group" id="nav-pinned-list"></div>
+      </div>
+
+      <div class="nav-group">
+        <span class="nav-group__label">Tổng quan</span>
+        <button class="navigation__item navigation__item--current" type="button" data-view="dashboard" title="Dashboard" aria-current="page">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect class="icon__shape" x="3" y="3" width="7" height="9" rx="1.5"></rect>
+            <rect class="icon__shape" x="14" y="3" width="7" height="5" rx="1.5"></rect>
+            <rect class="icon__shape" x="14" y="12" width="7" height="9" rx="1.5"></rect>
+            <rect class="icon__shape" x="3" y="16" width="7" height="5" rx="1.5"></rect>
+          </svg>
+          <span class="navigation__label">Dashboard</span>
+          <span class="navigation__pill navigation__pill--warn" id="nav-alerts-count" hidden>0</span>
+        </button>
+        <button class="navigation__item" type="button" data-view="services" title="Dịch vụ">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect class="icon__shape" x="2" y="3" width="20" height="8" rx="2"></rect>
+            <rect class="icon__shape" x="2" y="13" width="20" height="8" rx="2"></rect>
+            <line class="icon__shape" x1="6" y1="7" x2="6.01" y2="7"></line>
+            <line class="icon__shape" x1="6" y1="17" x2="6.01" y2="17"></line>
+          </svg>
+          <span class="navigation__label">Dịch vụ</span>
+          <span class="navigation__pill navigation__pill--live" id="nav-running-count">0</span>
+        </button>
+      </div>
+
+      <div class="nav-group">
+        <span class="nav-group__label">Phát triển</span>
+        <button class="navigation__item" type="button" data-view="sites" title="Dự án">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle class="icon__shape" cx="12" cy="12" r="9"></circle>
+            <path class="icon__shape" d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"></path>
+          </svg>
+          <span class="navigation__label">Dự án</span>
+          <span class="navigation__pill" id="nav-sites-count">0</span>
+        </button>
+        <button class="navigation__item" type="button" data-view="databases" title="Cơ sở dữ liệu">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <ellipse class="icon__shape" cx="12" cy="5" rx="8" ry="3"></ellipse>
+            <path class="icon__shape" d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
+            <path class="icon__shape" d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"></path>
+          </svg>
+          <span class="navigation__label">Cơ sở dữ liệu</span>
+        </button>
+        <button class="navigation__item" type="button" data-view="terminal" title="Terminal">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline class="icon__shape" points="4 17 10 11 4 5"></polyline>
+            <line class="icon__shape" x1="12" y1="19" x2="20" y2="19"></line>
+          </svg>
+          <span class="navigation__label">Terminal</span>
+        </button>
+        <button class="navigation__item" type="button" data-view="git" title="Git Manager">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle class="icon__shape" cx="18" cy="18" r="3"></circle>
+            <circle class="icon__shape" cx="6" cy="6" r="3"></circle>
+            <path class="icon__shape" d="M6 21V9a9 9 0 0 0 9 9"></path>
+          </svg>
+          <span class="navigation__label">Git Manager</span>
+        </button>
+      </div>
+
+      <div class="nav-group">
+        <span class="nav-group__label">Triển khai</span>
+        <button class="navigation__item" type="button" data-view="deploy" title="Deploy Hosting">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="icon__shape" d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline class="icon__shape" points="17 8 12 3 7 8"></polyline>
+            <line class="icon__shape" x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <span class="navigation__label">Deploy Hosting</span>
+        </button>
+        <button class="navigation__item" type="button" data-view="backup" title="Backup Center">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="icon__shape" d="M12 3v12"></path>
+            <path class="icon__shape" d="m8 11 4 4 4-4"></path>
+            <path class="icon__shape" d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+          </svg>
+          <span class="navigation__label">Backup Center</span>
+        </button>
+      </div>
+
+      <div class="nav-group">
+        <span class="nav-group__label">Tiện ích</span>
+        <button class="navigation__item" type="button" data-view="nasani" title="NASANI Tools">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="icon__shape" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <path class="icon__shape" d="m9 12 2 2 4-4"></path>
+          </svg>
+          <span class="navigation__label">NASANI Tools</span>
+        </button>
+        <button class="navigation__item" type="button" data-view="multilang" title="Đa ngôn ngữ">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="icon__shape" d="M5 8l6 6"></path>
+            <path class="icon__shape" d="M4 14l6-6 2-3"></path>
+            <path class="icon__shape" d="M2 5h12"></path>
+            <path class="icon__shape" d="M22 22l-5-10-5 10"></path>
+            <path class="icon__shape" d="M14 18h6"></path>
+          </svg>
+          <span class="navigation__label">Đa ngôn ngữ</span>
+        </button>
+        <button class="navigation__item" type="button" data-view="tools" title="Công cụ">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="icon__shape" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+          </svg>
+          <span class="navigation__label">Công cụ</span>
+        </button>
+        <button class="navigation__item" type="button" data-view="logs" title="Nhật ký">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="icon__shape" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline class="icon__shape" points="14 2 14 8 20 8"></polyline>
+            <line class="icon__shape" x1="8" y1="13" x2="16" y2="13"></line>
+            <line class="icon__shape" x1="8" y1="17" x2="13" y2="17"></line>
+          </svg>
+          <span class="navigation__label">Nhật ký</span>
+        </button>
+      </div>
+
+      <div class="nav-group">
+        <span class="nav-group__label">Hệ thống</span>
+        <button class="navigation__item" type="button" data-view="settings" title="Cài đặt">
+          <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle class="icon__shape" cx="12" cy="12" r="3"></circle>
+            <path class="icon__shape" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.72 0-1.25.4-1.51 1z"></path>
+          </svg>
+          <span class="navigation__label">Cài đặt</span>
+        </button>
+      </div>
     </nav>
 
     <div class="sidebar__footer">
@@ -104,13 +162,13 @@
         <span class="env-chip__text" id="env-chip-text">PHP 8.4 · .test</span>
       </div>
       <div class="sidebar__actions">
-        <button class="navigation__item" id="open-root" type="button">
+        <button class="navigation__item" id="open-root" type="button" title="Mở thư mục">
           <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path class="icon__shape" d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
           </svg>
           <span class="navigation__label">Mở thư mục</span>
         </button>
-        <button class="navigation__item navigation__item--danger" id="quit-app" type="button">
+        <button class="navigation__item navigation__item--danger" id="quit-app" type="button" title="Thoát hẳn">
           <svg class="navigation__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path class="icon__shape" d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
             <line class="icon__shape" x1="12" y1="2" x2="12" y2="12"></line>
@@ -136,6 +194,7 @@
           <span class="command-trigger__text">Tìm nhanh…</span>
           <kbd class="kbd">Ctrl K</kbd>
         </button>
+        <button class="theme-toggle" id="theme-toggle-btn" type="button" title="Đổi giao diện Sáng / Tối">☀</button>
         <button class="topbar__pill" id="topbar-alerts" type="button" hidden>
           <span class="topbar__warn-dot" aria-hidden="true"></span>
           <span class="topbar__pill-text" id="topbar-alerts-text">0 cảnh báo</span>
@@ -146,7 +205,126 @@
 
     <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
 
-    <section class="tab-view tab-view--active" id="view-services" aria-labelledby="title-services">
+    <section class="tab-view tab-view--active" id="view-dashboard" aria-labelledby="title-dashboard">
+      <header class="page-header">
+        <div class="page-header__heading">
+          <h1 class="page-header__title" id="title-dashboard">Dashboard</h1>
+          <p class="page-header__desc" id="dashboard-summary">Tổng quan hệ thống, dự án và tài nguyên theo thời gian thực.</p>
+        </div>
+        <div class="page-header__actions">
+          <button class="button button--quiet" id="dash-refresh-btn" type="button">↻ Làm mới</button>
+          <button class="button button--primary" id="dash-create-project" type="button">⚡ Tạo nhanh dự án</button>
+        </div>
+      </header>
+
+      <div class="service-strip" id="dash-service-strip"></div>
+
+      <div class="kpi-grid" id="dash-kpi-grid">
+        <article class="metric-card">
+          <div class="metric-card__head">
+            <span class="metric-card__label">CPU</span>
+            <span class="tag-badge" id="dash-cpu-cores">—</span>
+          </div>
+          <strong class="metric-card__value" id="dash-cpu-val">0%</strong>
+          <div class="meter"><span class="meter__fill" id="dash-cpu-bar"></span></div>
+          <span class="metric-card__sub" id="dash-cpu-sub">Đang đo tải xử lý…</span>
+        </article>
+        <article class="metric-card">
+          <div class="metric-card__head">
+            <span class="metric-card__label">RAM</span>
+            <span class="tag-badge" id="dash-ram-pct">0%</span>
+          </div>
+          <strong class="metric-card__value" id="dash-ram-val">—</strong>
+          <div class="meter"><span class="meter__fill meter__fill--success" id="dash-ram-bar"></span></div>
+          <span class="metric-card__sub" id="dash-ram-sub">Đang đọc bộ nhớ…</span>
+        </article>
+        <article class="metric-card">
+          <div class="metric-card__head">
+            <span class="metric-card__label">Ổ đĩa</span>
+            <span class="tag-badge" id="dash-disk-pct">0%</span>
+          </div>
+          <strong class="metric-card__value" id="dash-disk-val">—</strong>
+          <div class="meter"><span class="meter__fill meter__fill--warning" id="dash-disk-bar"></span></div>
+          <span class="metric-card__sub" id="dash-disk-sub">Đang đọc dung lượng…</span>
+        </article>
+        <article class="metric-card">
+          <div class="metric-card__head">
+            <span class="metric-card__label">Không gian làm việc</span>
+            <span class="tag-badge tag-badge--accent" id="dash-php-default">PHP</span>
+          </div>
+          <strong class="metric-card__value" id="dash-counts-val">0 dự án</strong>
+          <span class="metric-card__sub" id="dash-storage-sub">www: — · DB: — · Backup: —</span>
+        </article>
+      </div>
+
+      <section class="panel" aria-labelledby="dash-quick-title">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title" id="dash-quick-title">Thao tác nhanh</h2>
+          </div>
+        </header>
+        <div class="quick-actions-grid" id="dash-quick-actions">
+          <button class="quick-action-tile" type="button" data-dash-action="scaffold">
+            <strong class="quick-action-tile__title">⚡ Tạo dự án mới</strong>
+            <span class="quick-action-tile__desc">Wizard 4 bước kèm preset</span>
+          </button>
+          <button class="quick-action-tile" type="button" data-dash-action="databases">
+            <strong class="quick-action-tile__title">🗄 Quản lý Database</strong>
+            <span class="quick-action-tile__desc">Clone, export, SQL editor</span>
+          </button>
+          <button class="quick-action-tile" type="button" data-dash-action="nasani">
+            <strong class="quick-action-tile__title">🛡 NASANI Validator</strong>
+            <span class="quick-action-tile__desc">Kiểm tra slug, SEO, ảnh</span>
+          </button>
+          <button class="quick-action-tile" type="button" data-dash-action="backup">
+            <strong class="quick-action-tile__title">📦 Backup Center</strong>
+            <span class="quick-action-tile__desc">Sao lưu ZIP &amp; phục hồi</span>
+          </button>
+          <button class="quick-action-tile" type="button" data-dash-action="deploy">
+            <strong class="quick-action-tile__title">🚀 Deploy Hosting</strong>
+            <span class="quick-action-tile__desc">Đẩy source &amp; DB an toàn</span>
+          </button>
+          <button class="quick-action-tile" type="button" data-dash-action="phpmyadmin">
+            <strong class="quick-action-tile__title">↗ Mở phpMyAdmin</strong>
+            <span class="quick-action-tile__desc">Quản trị trực quan MySQL</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="dash-grid">
+        <section class="panel" aria-labelledby="dash-recent-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="dash-recent-title">Dự án đã ghim &amp; gần đây</h2>
+            </div>
+            <button class="button button--quiet button--compact" type="button" id="dash-view-all-sites">Xem tất cả</button>
+          </header>
+          <ul class="activity-list" id="dash-recent-projects"></ul>
+        </section>
+
+        <section class="panel" aria-labelledby="dash-alerts-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="dash-alerts-title">Cảnh báo &amp; Xung đột cổng</h2>
+            </div>
+            <button class="button button--quiet button--compact" type="button" id="dash-ask-ai">Hỏi AI</button>
+          </header>
+          <ul class="activity-list" id="dash-alerts-list"></ul>
+        </section>
+      </div>
+
+      <section class="panel" aria-labelledby="dash-activity-title">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title" id="dash-activity-title">Hoạt động gần nhất</h2>
+          </div>
+          <button class="button button--quiet button--compact" type="button" id="dash-clear-activity">Xóa lịch sử</button>
+        </header>
+        <ul class="activity-list" id="dash-activity-list"></ul>
+      </section>
+    </section>
+
+    <section class="tab-view" id="view-services" aria-labelledby="title-services" hidden>
       <header class="page-header">
         <div class="page-header__heading">
           <h1 class="page-header__title" id="title-services">Dịch vụ</h1>
@@ -184,13 +362,56 @@
         <select class="field field--compact" id="quick-add-service"></select>
         <button class="button button--primary button--compact" id="quick-add-submit" type="submit">Tải và cài</button>
       </form>
+
+      <div class="dash-grid">
+        <section class="panel" aria-labelledby="ports-panel-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="ports-panel-title">Kiểm tra tiến trình chiếm cổng</h2>
+            </div>
+            <button class="button button--compact" id="ports-scan-btn" type="button">Quét cổng</button>
+          </header>
+          <ul class="activity-list" id="ports-conflict-list"></ul>
+        </section>
+
+        <section class="panel" aria-labelledby="cfg-editor-panel-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="cfg-editor-panel-title">Chỉnh sửa tệp cấu hình trực tiếp</h2>
+            </div>
+          </header>
+          <div class="panel-body">
+            <div class="filter-strip">
+              <button class="button button--compact" type="button" data-edit-config="php.ini">Sửa php.ini</button>
+              <button class="button button--compact" type="button" data-edit-config="httpd.conf">Sửa httpd.conf</button>
+              <button class="button button--compact" type="button" data-edit-config="vhosts.conf">Sửa vhosts.conf</button>
+              <button class="button button--compact" type="button" data-edit-config="my.ini">Sửa my.ini</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel" aria-labelledby="php-ext-title">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title" id="php-ext-title">Quản lý PHP Extensions</h2>
+          </div>
+          <div class="panel__controls">
+            <select class="field field--compact" id="php-ext-runtime" aria-label="Chọn phiên bản PHP"></select>
+            <button class="button button--compact" id="php-ext-refresh" type="button">Tải lại</button>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="ext-grid" id="php-ext-grid"></div>
+        </div>
+      </section>
     </section>
 
     <section class="tab-view" id="view-sites" aria-labelledby="title-sites" hidden>
       <header class="page-header">
         <div class="page-header__heading">
-          <h1 class="page-header__title" id="title-sites">Sites</h1>
-          <p class="page-header__desc" id="sites-summary">Đang tải danh sách site…</p>
+          <h1 class="page-header__title" id="title-sites">Dự án</h1>
+          <p class="page-header__desc" id="sites-summary">Đang tải danh sách dự án…</p>
         </div>
         <div class="page-header__actions">
           <button class="button button--quiet" id="open-www" type="button">Mở www</button>
@@ -202,32 +423,63 @@
         </div>
       </header>
 
-      <p class="notice" id="sites-restart" role="status" hidden>Cấu hình site đã thay đổi. Khởi động lại Apache để áp dụng.</p>
+      <p class="notice" id="sites-restart" role="status" hidden>Cấu hình dự án đã thay đổi. Khởi động lại Apache để áp dụng.</p>
       <p class="notice notice--error" id="sites-error" role="status" hidden></p>
-      <p class="sites-empty" id="sites-empty" hidden>Chưa có site. Thêm thư mục dự án vào www, ví dụ www/demo/index.php.</p>
+      <p class="sites-empty" id="sites-empty" hidden>Chưa có dự án. Kéo thả file .zip vào đây hoặc bấm Tạo nhanh dự án.</p>
+
+      <div class="bulk-bar" id="sites-bulk-bar" hidden>
+        <span class="bulk-bar__info" id="sites-bulk-count">Đã chọn 0 dự án</span>
+        <div class="bulk-bar__actions">
+          <button class="button button--compact" type="button" id="bulk-clear-cache">Xóa cache</button>
+          <button class="button button--compact" type="button" id="bulk-enable">Bật</button>
+          <button class="button button--compact" type="button" id="bulk-disable">Tắt</button>
+          <button class="button button--compact" type="button" id="bulk-archive">Lưu trữ</button>
+          <button class="button button--quiet button--compact" type="button" id="bulk-clear-sel">Bỏ chọn</button>
+        </div>
+      </div>
 
       <section class="panel" id="sites-table-wrap" aria-labelledby="sites-panel-title">
         <header class="panel__header">
           <div class="panel__heading">
-            <h2 class="panel__title" id="sites-panel-title">Danh sách virtual host</h2>
+            <h2 class="panel__title" id="sites-panel-title">Danh sách dự án</h2>
             <span class="panel__count" id="sites-count">0</span>
           </div>
-          <div class="panel__controls">
+          <div class="panel__controls filter-strip">
+            <select class="field field--compact" id="site-scope" aria-label="Lọc danh sách dự án">
+              <option class="field__option" value="all">Tất cả dự án</option>
+              <option class="field__option" value="pinned">Đã ghim</option>
+              <option class="field__option" value="recent">Mở gần đây</option>
+              <option class="field__option" value="hosts">Hosts cần xử lý</option>
+              <option class="field__option" value="archived">Đã lưu trữ</option>
+            </select>
+            <select class="field field--compact" id="site-filter-type" aria-label="Lọc theo framework">
+              <option class="field__option" value="all">Mọi framework</option>
+              <option class="field__option" value="nasani">NASANICORE</option>
+              <option class="field__option" value="laravel">Laravel</option>
+              <option class="field__option" value="wordpress">WordPress</option>
+              <option class="field__option" value="php">PHP thuần</option>
+            </select>
+            <select class="field field--compact" id="site-filter-php" aria-label="Lọc theo PHP">
+              <option class="field__option" value="all">Mọi PHP</option>
+            </select>
             <label class="search">
               <span class="search__icon" aria-hidden="true"></span>
-              <input class="field field--search" id="site-search" type="search" aria-label="Tìm site" placeholder="Tìm site hoặc đường dẫn…">
+              <input class="field field--search" id="site-search" type="search" aria-label="Tìm dự án" placeholder="Tìm tên, domain, DB…">
             </label>
           </div>
         </header>
 
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng cấu hình sites">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng cấu hình dự án">
           <table class="data-table" id="sites-table">
             <thead class="data-table__head">
               <tr class="data-table__row">
-                <th class="data-table__column" scope="col">Site / Domain</th>
+                <th class="data-table__column data-table__column--check" scope="col">
+                  <input class="check-item__input" id="site-select-all" type="checkbox" aria-label="Chọn tất cả dự án">
+                </th>
+                <th class="data-table__column" scope="col">Dự án / Domain</th>
                 <th class="data-table__column" scope="col">Trạng thái</th>
                 <th class="data-table__column" scope="col">PHP</th>
-                <th class="data-table__column data-table__column--secondary" scope="col">Document root</th>
+                <th class="data-table__column data-table__column--secondary" scope="col">Database / Nhóm</th>
                 <th class="data-table__column" scope="col">HTTPS</th>
                 <th class="data-table__column data-table__column--actions" scope="col">Thao tác</th>
               </tr>
@@ -235,23 +487,120 @@
             <tbody class="data-table__body" id="site-list"></tbody>
           </table>
         </div>
+        <p class="sites-empty" id="sites-no-match" role="status" hidden>Không có dự án phù hợp. Hãy đổi bộ lọc hoặc từ khóa.</p>
       </section>
+    </section>
+
+    <section class="tab-view" id="view-project-detail" aria-labelledby="pd-title" hidden>
+      <div class="detail-header">
+        <div class="detail-header__info">
+          <div class="detail-header__title-row">
+            <button class="button button--quiet button--compact" id="pd-back-btn" type="button">← Dự án</button>
+            <h1 class="detail-header__title" id="pd-title">—</h1>
+            <span class="tag-badge tag-badge--accent" id="pd-type-badge">PHP</span>
+            <span class="status" id="pd-status-badge">Đang tắt</span>
+          </div>
+          <div class="detail-header__meta">
+            <span class="detail-header__meta-item" id="pd-path">—</span>
+            <span class="detail-header__meta-item" id="pd-size">Dung lượng: —</span>
+            <span class="detail-header__meta-item" id="pd-db-label">DB: —</span>
+            <span class="detail-header__meta-item" id="pd-last-opened">Mở cuối: —</span>
+          </div>
+        </div>
+        <div class="detail-header__actions">
+          <button class="button button--compact button--primary" id="pd-open-web" type="button">Mở web ↗</button>
+          <button class="button button--compact" id="pd-open-admin" type="button">Mở Admin ↗</button>
+          <button class="button button--compact" id="pd-open-editor" type="button">Editor</button>
+          <button class="button button--compact" id="pd-open-terminal" type="button">Terminal</button>
+          <button class="button button--compact" id="pd-open-pma" type="button">phpMyAdmin</button>
+          <button class="button button--compact" id="pd-clear-cache" type="button">Xóa cache</button>
+          <button class="button button--compact" id="pd-backup-btn" type="button">Backup</button>
+          <button class="button button--compact" id="pd-deploy-btn" type="button">Deploy</button>
+        </div>
+      </div>
+
+      <div class="sub-tabs" id="pd-tabs">
+        <button class="sub-tab sub-tab--active" type="button" data-pd-tab="overview">Tổng quan</button>
+        <button class="sub-tab" type="button" data-pd-tab="env">.env</button>
+        <button class="sub-tab" type="button" data-pd-tab="database">Database</button>
+        <button class="sub-tab" type="button" data-pd-tab="git">Git</button>
+        <button class="sub-tab" type="button" data-pd-tab="logs">Logs</button>
+        <button class="sub-tab" type="button" data-pd-tab="deploy">Deploy</button>
+        <button class="sub-tab" type="button" data-pd-tab="backup">Backup</button>
+      </div>
+
+      <div class="panel" id="pd-panel-overview">
+        <div class="panel-body">
+          <div class="deploy-grid-2">
+            <label class="form-field" for="pd-note-tag">
+              <span class="form-field__label">Nhãn phân loại</span>
+              <input class="field" id="pd-note-tag" type="text" placeholder="Ví dụ: Khách hàng A, E-commerce">
+            </label>
+            <label class="form-field" for="pd-note-color">
+              <span class="form-field__label">Màu nhãn</span>
+              <select class="field" id="pd-note-color">
+                <option class="field__option" value="">Mặc định</option>
+                <option class="field__option" value="accent">Tím</option>
+                <option class="field__option" value="success">Xanh lá</option>
+                <option class="field__option" value="warning">Vàng</option>
+                <option class="field__option" value="danger">Đỏ</option>
+              </select>
+            </label>
+          </div>
+          <label class="form-field" for="pd-note-text">
+            <span class="form-field__label">Ghi chú dự án</span>
+            <textarea class="code-editor" id="pd-note-text" rows="4" placeholder="Thông tin bàn giao, tài khoản admin test, ghi chú kỹ thuật…"></textarea>
+          </label>
+          <div class="filter-strip">
+            <button class="button button--primary" id="pd-save-meta" type="button">Lưu ghi chú</button>
+            <button class="button" id="pd-open-nasani" type="button">Mở NASANI Tools</button>
+            <button class="button" id="pd-rename-btn" type="button">Đổi tên dự án</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" id="pd-panel-env" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Chỉnh sửa .env</h2>
+          </div>
+          <button class="button button--primary button--compact" id="pd-save-env" type="button">Lưu .env</button>
+        </header>
+        <div class="panel-body">
+          <textarea class="code-editor" id="pd-env-editor" rows="16" spellcheck="false"></textarea>
+        </div>
+      </div>
+
+      <div class="panel" id="pd-panel-database" hidden>
+        <div class="panel-body" id="pd-database-body"></div>
+      </div>
+
+      <div class="panel" id="pd-panel-git" hidden>
+        <div class="panel-body" id="pd-git-body"></div>
+      </div>
+
+      <div class="panel" id="pd-panel-logs" hidden>
+        <div class="panel-body" id="pd-logs-body"></div>
+      </div>
+
+      <div class="panel" id="pd-panel-deploy" hidden>
+        <div class="panel-body" id="pd-deploy-body"></div>
+      </div>
+
+      <div class="panel" id="pd-panel-backup" hidden>
+        <div class="panel-body" id="pd-backup-body"></div>
+      </div>
     </section>
 
     <section class="tab-view" id="view-databases" aria-labelledby="title-databases" hidden>
       <header class="page-header">
         <div class="page-header__heading">
           <h1 class="page-header__title" id="title-databases">Cơ sở dữ liệu</h1>
-          <p class="page-header__desc"><span id="databases-summary">Khởi động máy chủ đã chọn để quản lý database.</span> · Máy chủ: <strong class="inline-strong" id="database-server-value">MariaDB</strong></p>
+          <p class="page-header__desc"><span class="page-header__summary" id="databases-summary">Khởi động máy chủ đã chọn để quản lý database.</span> · Máy chủ: <strong class="inline-strong" id="database-server-value">MariaDB</strong></p>
         </div>
         <div class="page-header__actions">
           <button class="button" id="database-open-backups" type="button">Mở thư mục backup</button>
-          <button class="button button--quiet" id="database-refresh" type="button" aria-label="Tải lại danh sách" title="Tải lại">
-            <svg class="button__svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline class="icon__shape" points="23 4 23 10 17 10"></polyline>
-              <path class="icon__shape" d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-            </svg>
-          </button>
+          <button class="button button--quiet" id="database-refresh" type="button" title="Tải lại">↻ Tải lại</button>
         </div>
       </header>
 
@@ -262,16 +611,31 @@
         <progress class="install-progress__bar" id="database-progress-bar"></progress>
       </div>
 
-      <section class="panel" aria-labelledby="db-panel-title">
+      <div class="sub-tabs" id="db-sub-tabs">
+        <button class="sub-tab sub-tab--active" type="button" data-db-tab="list">Danh sách DB</button>
+        <button class="sub-tab" type="button" data-db-tab="sql">SQL Editor</button>
+        <button class="sub-tab" type="button" data-db-tab="compare">So sánh Schema</button>
+        <button class="sub-tab" type="button" data-db-tab="replace">Tìm &amp; Thay Domain</button>
+        <button class="sub-tab" type="button" data-db-tab="history">Lịch sử</button>
+      </div>
+
+      <section class="panel" id="db-panel-list" aria-labelledby="db-panel-title">
         <header class="panel__header">
           <div class="panel__heading">
             <h2 class="panel__title" id="db-panel-title">Danh sách database</h2>
             <span class="panel__count" id="databases-count">0</span>
           </div>
-          <form class="inline-create" id="database-create">
-            <input class="field" id="database-name" name="name" type="text" pattern="[A-Za-z0-9_-]{1,64}" maxlength="64" required aria-label="Tên database mới" placeholder="Tên database mới…">
-            <button class="button button--primary" type="submit">+ Tạo database</button>
-          </form>
+          <div class="panel__controls filter-strip">
+            <input class="field field--search" id="database-search" type="search" placeholder="Tìm database…">
+            <label class="check-item" for="database-orphan-only">
+              <input class="check-item__input" id="database-orphan-only" type="checkbox">
+              <span class="check-item__label">Chưa gắn dự án</span>
+            </label>
+            <form class="inline-create" id="database-create">
+              <input class="field" id="database-name" name="name" type="text" pattern="[A-Za-z0-9_-]{1,64}" maxlength="64" required aria-label="Tên database mới" placeholder="Tên DB mới…">
+              <button class="button button--primary" type="submit">+ Tạo DB</button>
+            </form>
+          </div>
         </header>
 
         <div class="table-wrap">
@@ -279,12 +643,390 @@
             <thead class="data-table__head">
               <tr class="data-table__row">
                 <th class="data-table__column" scope="col">Tên database</th>
-                <th class="data-table__column" scope="col">Trạng thái</th>
+                <th class="data-table__column" scope="col">Dự án liên kết</th>
+                <th class="data-table__column" scope="col">Bảng / Dung lượng</th>
                 <th class="data-table__column data-table__column--actions" scope="col">Thao tác</th>
               </tr>
             </thead>
             <tbody class="data-table__body" id="database-list"></tbody>
           </table>
+        </div>
+      </section>
+
+      <section class="panel" id="db-panel-sql" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">SQL Editor</h2>
+          </div>
+          <div class="panel__controls filter-strip">
+            <select class="field field--compact" id="sql-editor-db"></select>
+            <label class="check-item" for="sql-editor-write">
+              <input class="check-item__input" id="sql-editor-write" type="checkbox">
+              <span class="check-item__label">Cho phép ghi (UPDATE/DELETE)</span>
+            </label>
+            <button class="button button--primary button--compact" id="sql-editor-run" type="button">▶ Thực thi</button>
+          </div>
+        </header>
+        <div class="panel-body">
+          <textarea class="code-editor" id="sql-editor-input" rows="8" placeholder="SELECT * FROM table_setting LIMIT 10;"></textarea>
+          <span class="metric-card__sub" id="sql-editor-meta"></span>
+          <div class="table-wrap" id="sql-editor-result"></div>
+        </div>
+      </section>
+
+      <section class="panel" id="db-panel-compare" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">So sánh cấu trúc 2 database</h2>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="deploy-grid-2">
+            <label class="form-field" for="db-cmp-a">
+              <span class="form-field__label">Database A</span>
+              <select class="field" id="db-cmp-a"></select>
+            </label>
+            <label class="form-field" for="db-cmp-b">
+              <span class="form-field__label">Database B</span>
+              <select class="field" id="db-cmp-b"></select>
+            </label>
+          </div>
+          <button class="button button--primary" id="db-cmp-run" type="button">So sánh Schema</button>
+          <div class="validator-list" id="db-cmp-result"></div>
+        </div>
+      </section>
+
+      <section class="panel" id="db-panel-replace" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Tìm &amp; Thay thế Domain</h2>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="deploy-grid-2">
+            <label class="form-field" for="db-rep-db">
+              <span class="form-field__label">Database đích</span>
+              <select class="field" id="db-rep-db"></select>
+            </label>
+            <label class="form-field" for="db-rep-old">
+              <span class="form-field__label">Chuỗi / domain cũ</span>
+              <input class="field" id="db-rep-old" type="text" placeholder="http://demo.test">
+            </label>
+          </div>
+          <label class="form-field" for="db-rep-new">
+            <span class="form-field__label">Chuỗi / domain mới</span>
+            <input class="field" id="db-rep-new" type="text" placeholder="https://domain.com">
+          </label>
+          <div class="filter-strip">
+            <button class="button" id="db-rep-preview" type="button">Xem trước kết quả khớp</button>
+            <button class="button button--primary" id="db-rep-run" type="button" disabled>Backup &amp; Thực thi thay thế</button>
+          </div>
+          <div class="validator-list" id="db-rep-result"></div>
+        </div>
+      </section>
+
+      <section class="panel" id="db-panel-history" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Lịch sử Import / Export / Phục hồi</h2>
+          </div>
+        </header>
+        <ul class="activity-list" id="db-history-list"></ul>
+      </section>
+    </section>
+
+    <section class="tab-view" id="view-terminal" aria-labelledby="title-terminal" hidden>
+      <header class="page-header">
+        <div class="page-header__heading">
+          <h1 class="page-header__title" id="title-terminal">Terminal tích hợp</h1>
+          <p class="page-header__desc">Nhiều tab PowerShell/CMD tự nạp sẵn PHP, Composer và Node.js theo dự án. Phím tắt: Ctrl + `</p>
+        </div>
+        <div class="page-header__actions">
+          <select class="field field--compact" id="term-site-select" aria-label="Chọn dự án"></select>
+          <select class="field field--compact" id="term-shell-select" aria-label="Chọn shell">
+            <option class="field__option" value="powershell">PowerShell</option>
+            <option class="field__option" value="cmd">CMD</option>
+          </select>
+          <button class="button button--primary" id="term-new-tab" type="button">+ Tab mới</button>
+        </div>
+      </header>
+
+      <section class="panel">
+        <header class="panel__header">
+          <div class="term-tabs" id="term-tabs"></div>
+          <button class="button button--quiet button--compact" id="term-clear-output" type="button">Xóa màn hình</button>
+        </header>
+        <div class="panel-body">
+          <div class="filter-strip" id="term-quick-commands"></div>
+          <pre class="console-box" id="term-output">Nhấn "+ Tab mới" để mở phiên terminal.</pre>
+          <form class="inline-create" id="term-input-form">
+            <input class="field" id="term-input" type="text" placeholder="Nhập lệnh rồi nhấn Enter… (↑/↓ lịch sử)" autocomplete="off">
+            <button class="button button--primary" type="submit">Chạy</button>
+          </form>
+        </div>
+      </section>
+    </section>
+
+    <section class="tab-view" id="view-git" aria-labelledby="title-git" hidden>
+      <header class="page-header">
+        <div class="page-header__heading">
+          <h1 class="page-header__title" id="title-git">Git Manager</h1>
+          <p class="page-header__desc">Quản lý branch, xem diff, commit, pull/push và tạo .gitignore chuẩn.</p>
+        </div>
+        <div class="page-header__actions">
+          <select class="field field--compact" id="git-site-select" aria-label="Chọn dự án Git"></select>
+          <button class="button" id="git-clone-btn" type="button">Clone Repo</button>
+          <button class="button button--quiet" id="git-refresh-btn" type="button">↻ Làm mới</button>
+        </div>
+      </header>
+
+      <section class="panel">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <span class="tag-badge tag-badge--accent" id="git-branch-badge">Branch: —</span>
+            <span class="panel__count" id="git-changes-count">0</span>
+          </div>
+          <div class="panel__controls filter-strip">
+            <select class="field field--compact" id="git-branch-select"></select>
+            <button class="button button--compact" id="git-new-branch" type="button">+ Branch</button>
+            <button class="button button--compact" id="git-pull-btn" type="button">Pull</button>
+            <button class="button button--compact button--primary" id="git-push-btn" type="button">Push</button>
+            <button class="button button--compact" id="git-gitignore-btn" type="button">Tạo .gitignore</button>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="git-layout">
+            <div class="panel-body">
+              <div class="git-file-list" id="git-file-list"></div>
+              <form class="inline-create" id="git-commit-form">
+                <input class="field" id="git-commit-msg" type="text" placeholder="Nội dung commit…">
+                <button class="button button--primary" type="submit">Commit</button>
+              </form>
+            </div>
+            <div class="diff-viewer" id="git-diff-viewer"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Lịch sử commit</h2>
+          </div>
+        </header>
+        <ul class="activity-list" id="git-log-list"></ul>
+      </section>
+    </section>
+
+    <section class="tab-view" id="view-backup" aria-labelledby="title-backup" hidden>
+      <header class="page-header">
+        <div class="page-header__heading">
+          <h1 class="page-header__title" id="title-backup">Backup Center</h1>
+          <p class="page-header__desc">Sao lưu mã nguồn + database thành ZIP an toàn (tự động xử lý Junction vendor/node_modules).</p>
+        </div>
+        <div class="page-header__actions">
+          <button class="button button--quiet" id="backup-open-folder" type="button">Mở thư mục backup</button>
+          <button class="button button--quiet" id="backup-refresh-btn" type="button">↻ Tải lại</button>
+        </div>
+      </header>
+
+      <div class="install-progress" id="backup-progress" hidden>
+        <label class="form-field__label" for="backup-progress-bar" id="backup-progress-label">Đang sao lưu…</label>
+        <progress class="install-progress__bar" id="backup-progress-bar" max="100" value="0"></progress>
+      </div>
+
+      <section class="panel">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Tạo bản sao lưu mới</h2>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="deploy-grid-4">
+            <label class="form-field" for="backup-site-select">
+              <span class="form-field__label">Dự án</span>
+              <select class="field" id="backup-site-select"></select>
+            </label>
+            <label class="form-field" for="backup-type-select">
+              <span class="form-field__label">Phạm vi</span>
+              <select class="field" id="backup-type-select">
+                <option class="field__option" value="full">Source + Database</option>
+                <option class="field__option" value="source">Chỉ mã nguồn</option>
+                <option class="field__option" value="database">Chỉ database</option>
+              </select>
+            </label>
+            <label class="form-field" for="backup-note-input">
+              <span class="form-field__label">Ghi chú</span>
+              <input class="field" id="backup-note-input" type="text" placeholder="Trước khi nâng cấp…">
+            </label>
+            <div class="form-field">
+              <span class="form-field__label">Thực thi</span>
+              <button class="button button--primary" id="backup-create-btn" type="button">📦 Tạo Backup</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Danh sách bản backup</h2>
+            <span class="panel__count" id="backup-count">0</span>
+          </div>
+        </header>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead class="data-table__head">
+              <tr class="data-table__row">
+                <th class="data-table__column" scope="col">Dự án</th>
+                <th class="data-table__column" scope="col">Loại</th>
+                <th class="data-table__column" scope="col">Ngày tạo</th>
+                <th class="data-table__column" scope="col">Dung lượng</th>
+                <th class="data-table__column data-table__column--actions" scope="col">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody class="data-table__body" id="backup-list"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Cấu hình lịch &amp; giữ lại</h2>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="deploy-grid-4">
+            <label class="check-item" for="backup-sched-enabled">
+              <input class="check-item__input" id="backup-sched-enabled" type="checkbox">
+              <span class="check-item__label">Bật nhắc lịch tự động</span>
+            </label>
+            <label class="form-field" for="backup-sched-hours">
+              <span class="form-field__label">Chu kỳ (giờ)</span>
+              <input class="field" id="backup-sched-hours" type="number" min="1" max="720" value="24">
+            </label>
+            <label class="form-field" for="backup-sched-retention">
+              <span class="form-field__label">Số bản giữ lại / dự án</span>
+              <input class="field" id="backup-sched-retention" type="number" min="1" max="100" value="10">
+            </label>
+            <div class="form-field">
+              <span class="form-field__label">Lưu lịch</span>
+              <button class="button" id="backup-sched-save" type="button">Lưu cấu hình</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <section class="tab-view" id="view-nasani" aria-labelledby="title-nasani" hidden>
+      <header class="page-header">
+        <div class="page-header__heading">
+          <h1 class="page-header__title" id="title-nasani">NASANI Tools</h1>
+          <p class="page-header__desc">Kiểm tra quy chuẩn NASANICORE, dọn thumbs/upload thừa, chỉnh config type-*.php và chuyển domain.</p>
+        </div>
+        <div class="page-header__actions">
+          <select class="field field--compact" id="nasani-site-select" aria-label="Chọn dự án"></select>
+          <button class="button button--primary" id="nasani-validate-btn" type="button">🛡 Quét kiểm tra dự án</button>
+        </div>
+      </header>
+
+      <div class="sub-tabs" id="nasani-sub-tabs">
+        <button class="sub-tab sub-tab--active" type="button" data-ns-tab="validator">Project Validator</button>
+        <button class="sub-tab" type="button" data-ns-tab="uploads">Upload Cleaner</button>
+        <button class="sub-tab" type="button" data-ns-tab="cache">Cache &amp; Domain</button>
+        <button class="sub-tab" type="button" data-ns-tab="config">Config type-*.php</button>
+        <button class="sub-tab" type="button" data-ns-tab="seed">Seed Manager</button>
+      </div>
+
+      <section class="panel" id="ns-panel-validator">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Kết quả kiểm tra dự án</h2>
+            <span class="tag-badge tag-badge--accent" id="nasani-score-badge">Chưa quét</span>
+          </div>
+          <div class="panel__controls filter-strip">
+            <button class="button button--compact" id="nasani-fix-preview-btn" type="button" disabled>Xem trước &amp; Sửa lỗi</button>
+            <button class="button button--compact" id="nasani-export-md" type="button" disabled>Xuất Markdown</button>
+            <button class="button button--compact" id="nasani-export-json" type="button" disabled>Xuất JSON</button>
+          </div>
+        </header>
+        <div class="panel-body">
+          <div class="validator-list" id="nasani-validator-list"></div>
+        </div>
+      </section>
+
+      <section class="panel" id="ns-panel-uploads" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Ảnh có khả năng không còn sử dụng trong upload/</h2>
+            <span class="panel__count" id="nasani-unused-count">0</span>
+          </div>
+          <button class="button button--danger button--compact" id="nasani-clean-uploads-btn" type="button" disabled>Xóa file đã chọn</button>
+        </header>
+        <div class="panel-body" id="nasani-unused-list"></div>
+      </section>
+
+      <section class="panel" id="ns-panel-cache" hidden>
+        <div class="panel-body">
+          <div class="deploy-grid-2">
+            <div class="validator-item">
+              <strong class="validator-item__title">Dọn Cache &amp; Thumbs</strong>
+              <p class="validator-item__detail" id="nasani-size-summary">Chọn dự án để xem dung lượng.</p>
+              <div class="filter-strip">
+                <button class="button button--compact" id="nasani-clear-cache-btn" type="button">Xóa Cache &amp; Views</button>
+                <button class="button button--compact" id="nasani-clear-thumbs-btn" type="button">Xóa toàn bộ Thumbs</button>
+              </div>
+            </div>
+            <div class="validator-item">
+              <strong class="validator-item__title">Domain Switcher (.env)</strong>
+              <select class="field" id="nasani-domain-mode">
+                <option class="field__option" value="vhost">Domain ảo (.test)</option>
+                <option class="field__option" value="localhost">Localhost</option>
+                <option class="field__option" value="hosting">Hosting / Custom URL</option>
+              </select>
+              <input class="field" id="nasani-domain-url" type="text" placeholder="https://example.com">
+              <input class="field" id="nasani-domain-path" type="text" value="/" placeholder="/">
+              <button class="button button--primary button--compact" id="nasani-switch-domain-btn" type="button">Cập nhật .env</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="ns-panel-config" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Quản lý config/type-*.php</h2>
+          </div>
+          <div class="panel__controls filter-strip">
+            <select class="field field--compact" id="nasani-config-file"></select>
+            <button class="button button--primary button--compact" id="nasani-config-save" type="button">Lưu file</button>
+          </div>
+        </header>
+        <div class="panel-body">
+          <textarea class="code-editor" id="nasani-config-editor" rows="16" spellcheck="false"></textarea>
+        </div>
+      </section>
+
+      <section class="panel" id="ns-panel-seed" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title">Seed Manager &amp; SQL Template</h2>
+          </div>
+          <button class="button button--compact" id="nasani-open-sql-samples" type="button">Mở thư mục sql_samples</button>
+        </header>
+        <div class="panel-body">
+          <div class="deploy-grid-2">
+            <label class="form-field" for="nasani-seed-db">
+              <span class="form-field__label">Database đích</span>
+              <select class="field" id="nasani-seed-db"></select>
+            </label>
+            <label class="form-field" for="nasani-seed-file">
+              <span class="form-field__label">File SQL mẫu</span>
+              <select class="field" id="nasani-seed-file"></select>
+            </label>
+          </div>
+          <button class="button button--primary" id="nasani-seed-run-btn" type="button">Backup &amp; Nạp Seed SQL</button>
         </div>
       </section>
     </section>
@@ -293,7 +1035,7 @@
       <header class="page-header">
         <div class="page-header__heading">
           <h1 class="page-header__title" id="title-tools">Công cụ</h1>
-          <p class="page-header__desc">Truy cập nhanh tiện ích cục bộ và terminal theo PHP của từng site.</p>
+          <p class="page-header__desc">Truy cập nhanh tiện ích cục bộ và mở nhanh tệp cấu hình.</p>
         </div>
       </header>
 
@@ -327,8 +1069,8 @@
             <span class="item-name__mark item-name__mark--runtime" aria-hidden="true">&gt;_</span>
             <span class="status status--installed">CLI</span>
           </div>
-          <h2 class="tool-card__title">Terminal theo site</h2>
-          <p class="tool-card__desc">Mở cửa sổ lệnh đã nạp sẵn biến môi trường PHP, Composer và Node.js.</p>
+          <h2 class="tool-card__title">Terminal theo site (cửa sổ ngoài)</h2>
+          <p class="tool-card__desc">Mở cửa sổ lệnh đã nạp sẵn PHP, Composer và Node.js.</p>
           <div class="tool-card__footer tool-card__footer--stack">
             <select class="field" id="terminal-site" aria-label="Chọn site mở terminal"></select>
             <button class="button button--primary" id="open-terminal" type="button">Mở terminal</button>
@@ -341,7 +1083,7 @@
             <span class="status status--installed">Config</span>
           </div>
           <h2 class="tool-card__title">Tệp cấu hình nhanh</h2>
-          <p class="tool-card__desc">Mở trực tiếp các tệp cấu hình hệ thống bằng trình soạn thảo mặc định.</p>
+          <p class="tool-card__desc">Mở trực tiếp hoặc sửa trong ứng dụng các tệp cấu hình hệ thống.</p>
           <div class="tool-card__footer">
             <button class="button button--compact" type="button" data-open-config="php.ini">php.ini</button>
             <button class="button button--compact" type="button" data-open-config="httpd.conf">httpd.conf</button>
@@ -356,17 +1098,12 @@
       <header class="page-header">
         <div class="page-header__heading">
           <h1 class="page-header__title" id="title-logs">Nhật ký</h1>
-          <p class="page-header__desc">100 dòng gần nhất, tự cập nhật khi mở màn hình này.</p>
+          <p class="page-header__desc">Theo dõi từng thành phần, lọc lỗi và phân tích nguyên nhân bằng AI.</p>
         </div>
         <div class="page-header__actions">
+          <button class="button" id="log-ask-ai" type="button">✨ Hỏi AI phân tích lỗi</button>
           <button class="button" id="open-logs" type="button">Mở thư mục log</button>
-          <button class="button button--primary" id="refresh-logs" type="button">
-            <svg class="button__svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline class="icon__shape" points="23 4 23 10 17 10"></polyline>
-              <path class="icon__shape" d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-            </svg>
-            <span class="button__text">Tải lại</span>
-          </button>
+          <button class="button button--primary" id="refresh-logs" type="button">↻ Tải lại</button>
         </div>
       </header>
 
@@ -379,16 +1116,33 @@
               <span class="terminal-dots__item terminal-dots__item--green"></span>
             </span>
             <h2 class="panel__title" id="logs-panel-title">Nhật ký thành phần</h2>
-            <span class="status status--running">LIVE</span>
+            <span class="status status--running" id="log-status">Trực tiếp</span>
           </div>
-          <div class="panel__controls">
-            <input class="field field--compact" id="log-filter" type="search" aria-label="Lọc nhật ký" placeholder="Lọc dòng log…">
+          <div class="panel__controls log-controls">
             <select class="field field--compact" id="logs-service" aria-label="Chọn thành phần xem log"></select>
+            <button class="button button--compact" id="log-pause" type="button">Tạm dừng</button>
             <button class="button button--quiet button--compact" id="clear-logs" type="button">Xóa log</button>
           </div>
         </header>
 
+        <div class="log-toolbar">
+          <input class="field log-toolbar__search" id="log-filter" type="search" aria-label="Lọc nhật ký" placeholder="Tìm trong nhật ký…">
+          <select class="field" id="log-level" aria-label="Mức độ nhật ký">
+            <option class="field__option" value="all">Mọi mức độ</option>
+            <option class="field__option" value="error">Lỗi</option>
+            <option class="field__option" value="warning">Cảnh báo</option>
+          </select>
+          <select class="field" id="log-limit" aria-label="Phạm vi nhật ký">
+            <option class="field__option" value="100">100 dòng cuối</option>
+            <option class="field__option" value="300">300 dòng cuối</option>
+            <option class="field__option" value="500">500 dòng cuối</option>
+          </select>
+        </div>
         <pre class="log-viewer" id="log-panel" tabindex="0" aria-label="Nội dung nhật ký">Chưa có log.</pre>
+        <div class="log-toolbar log-toolbar--footer">
+          <span class="log-toolbar__count" id="log-count" role="status">0 dòng</span>
+          <button class="button button--quiet button--compact" id="log-copy" type="button" disabled>Sao chép kết quả</button>
+        </div>
       </section>
     </section>
 
@@ -396,9 +1150,10 @@
       <header class="page-header">
         <div class="page-header__heading">
           <h1 class="page-header__title" id="title-settings">Cài đặt</h1>
-          <p class="page-header__desc">Dừng các dịch vụ trước khi đổi cổng. Cấu hình tự ghi và áp dụng ở lần chạy tiếp theo.</p>
+          <p class="page-header__desc">Dừng các dịch vụ trước khi đổi cổng. Giao diện, editor và backup lưu áp dụng ngay.</p>
         </div>
         <div class="page-header__actions">
+          <button class="button" id="export-diagnostics" type="button">Xuất báo cáo lỗi</button>
           <button class="button" id="export-profile" type="button">Xuất cấu hình</button>
           <button class="button" id="import-profile" type="button">Nhập cấu hình</button>
           <button class="button button--primary" id="run-health" type="button">Kiểm tra sức khỏe</button>
@@ -410,7 +1165,7 @@
         <form class="panel settings-card" id="settings-form">
           <header class="panel__header">
             <div class="panel__heading">
-              <h2 class="panel__title">Cấu hình môi trường</h2>
+              <h2 class="panel__title">Cấu hình môi trường &amp; giao diện</h2>
             </div>
           </header>
 
@@ -431,7 +1186,7 @@
               </select>
             </label>
             <label class="form-field" for="mysql-version">
-              <span class="form-field__label">Phiên bản MySQL (bin/mysql)</span>
+              <span class="form-field__label">Phiên bản MySQL</span>
               <select class="field" id="mysql-version" name="mysqlVersion"></select>
             </label>
             <label class="form-field" for="mysql-port">
@@ -446,12 +1201,51 @@
               <span class="form-field__label">PHP mặc định</span>
               <select class="field" id="php-runtime" name="phpRuntime"></select>
             </label>
+            <label class="form-field" for="node-version">
+              <span class="form-field__label">Phiên bản Node.js</span>
+              <select class="field" id="node-version" name="nodeVersion"></select>
+            </label>
+            <label class="form-field" for="ui-theme">
+              <span class="form-field__label">Giao diện (Theme)</span>
+              <select class="field" id="ui-theme" name="theme">
+                <option class="field__option" value="dark">Dark Mode</option>
+                <option class="field__option" value="light">Light Mode</option>
+                <option class="field__option" value="system">Theo hệ thống</option>
+              </select>
+            </label>
+            <label class="form-field" for="default-editor">
+              <span class="form-field__label">Editor mặc định</span>
+              <select class="field" id="default-editor" name="defaultEditor">
+                <option class="field__option" value="vscode">VS Code</option>
+                <option class="field__option" value="cursor">Cursor</option>
+                <option class="field__option" value="windsurf">Windsurf</option>
+                <option class="field__option" value="antigravity">Antigravity</option>
+                <option class="field__option" value="phpstorm">PhpStorm</option>
+                <option class="field__option" value="custom">Tùy chỉnh…</option>
+              </select>
+            </label>
+            <label class="form-field" for="custom-editor-path">
+              <span class="form-field__label">Đường dẫn editor tùy chỉnh</span>
+              <input class="field" id="custom-editor-path" name="customEditorPath" type="text" placeholder="C:\...\editor.exe">
+            </label>
+            <label class="form-field" for="backup-retention">
+              <span class="form-field__label">Số bản backup giữ lại</span>
+              <input class="field" id="backup-retention" name="backupRetention" type="number" min="1" max="100" value="10">
+            </label>
           </div>
 
           <div class="form-options">
             <label class="check-item" for="https-all-sites">
               <input class="check-item__input" id="https-all-sites" name="httpsAllSites" type="checkbox">
               <span class="check-item__label">Bật HTTPS tất cả site</span>
+            </label>
+            <label class="check-item" for="compact-mode">
+              <input class="check-item__input" id="compact-mode" name="compactMode" type="checkbox">
+              <span class="check-item__label">Chế độ Compact (gọn hơn)</span>
+            </label>
+            <label class="check-item" for="auto-restart-services">
+              <input class="check-item__input" id="auto-restart-services" name="autoRestartServices" type="checkbox">
+              <span class="check-item__label">Tự khởi động lại khi dịch vụ crash</span>
             </label>
             <label class="check-item" for="launch-at-login">
               <input class="check-item__input" id="launch-at-login" name="launchAtLogin" type="checkbox">
@@ -479,6 +1273,15 @@
                 <input class="field" id="vip-key" name="vipKey" type="password" maxlength="128" autocomplete="off" placeholder="MYSTACK-...">
               </label>
               <span class="status status--stopped" id="vip-status-badge">Chưa kích hoạt</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <span class="form-field__label">Khôi phục mặc định theo module</span>
+            <div class="filter-strip">
+              <button class="button button--quiet button--compact" type="button" data-reset-mod="ui">Đặt lại Giao diện</button>
+              <button class="button button--quiet button--compact" type="button" data-reset-mod="ports">Đặt lại Cổng</button>
+              <button class="button button--quiet button--compact" type="button" data-reset-mod="activity">Xóa Lịch sử</button>
             </div>
           </div>
 
@@ -559,7 +1362,7 @@
             <div class="multilang-db-row">
               <div class="db-combobox" id="ml-db-combobox">
                 <div class="form-field">
-                  <label class="form-field__label" for="ml-db-input">Cơ sở dữ liệu mục tiêu (tìm kiếm hoặc nhập thủ công)</label>
+                  <label class="form-field__label" for="ml-db-input">Cơ sở dữ liệu mục tiêu</label>
                   <div class="db-combobox__control">
                     <input class="field db-combobox__input" id="ml-db-input" type="text" autocomplete="off" placeholder="Tìm hoặc nhập tên CSDL…">
                     <button class="button db-combobox__toggle" id="ml-db-toggle" type="button" aria-label="Mở danh sách CSDL">▾</button>
@@ -661,96 +1464,15 @@
       </div>
     </section>
 
-    <section class="tab-view" id="view-assistant" aria-labelledby="title-assistant" hidden>
-      <header class="page-header">
-        <div class="page-header__heading">
-          <h1 class="page-header__title" id="title-assistant">Trợ lý AI</h1>
-          <p class="page-header__desc">Điều khiển dịch vụ, sites, database, đa ngôn ngữ và công cụ MyStack bằng ngôn ngữ tự nhiên.</p>
-        </div>
-        <div class="page-header__actions">
-          <span class="status status--installed" id="ai-mode-badge">Offline Engine</span>
-          <button class="button" id="ai-toggle-settings" type="button">Cài đặt AI</button>
-          <button class="button button--quiet" id="ai-clear-chat" type="button">Xóa hội thoại</button>
-        </div>
-      </header>
-
-      <section class="panel" id="ai-settings-panel" aria-labelledby="ai-settings-title" hidden>
-        <header class="panel__header">
-          <div class="panel__heading">
-            <h2 class="panel__title" id="ai-settings-title">Cấu hình AI Provider (Tùy chọn)</h2>
-          </div>
-        </header>
-        <form class="ai-settings-form" id="ai-settings-form">
-          <label class="form-field" for="ai-provider">
-            <span class="form-field__label">Chế độ xử lý</span>
-            <select class="field" id="ai-provider" name="provider">
-              <option class="field__option" value="local">Offline Engine (Không cần API Key)</option>
-              <option class="field__option" value="gemini">Google Gemini API</option>
-              <option class="field__option" value="openai">OpenAI / Ollama / Tương thích</option>
-            </select>
-          </label>
-          <label class="form-field" id="ai-field-model" for="ai-model">
-            <span class="form-field__label">Model</span>
-            <input class="field" id="ai-model" name="model" type="text" list="ai-model-presets" placeholder="gemini-2.5-flash hoặc gpt-4o-mini">
-            <datalist class="field__datalist" id="ai-model-presets"></datalist>
-          </label>
-          <label class="form-field" id="ai-field-base-url" for="ai-base-url">
-            <span class="form-field__label">Base URL (OpenAI-compatible)</span>
-            <input class="field" id="ai-base-url" name="baseUrl" type="url" list="ai-baseurl-presets" placeholder="https://api.openai.com/v1">
-            <datalist class="field__datalist" id="ai-baseurl-presets">
-              <option class="field__option" value="https://api.openai.com/v1"></option>
-              <option class="field__option" value="http://localhost:11434/v1"></option>
-              <option class="field__option" value="https://api.deepseek.com/v1"></option>
-              <option class="field__option" value="https://api.groq.com/openai/v1"></option>
-            </datalist>
-          </label>
-          <label class="form-field" id="ai-field-api-key" for="ai-api-key">
-            <span class="form-field__label">API Key <span class="item-name__sub" id="ai-key-status"></span></span>
-            <input class="field" id="ai-api-key" name="apiKey" type="password" placeholder="Nhập API key mới (để trống để giữ nguyên)">
-          </label>
-          <p class="notice ai-settings-notice" id="ai-settings-notice" role="status" hidden></p>
-          <div class="ai-settings-actions">
-            <button class="button button--quiet" id="ai-clear-key-btn" type="button">Xóa API Key</button>
-            <button class="button" id="ai-test-btn" type="button">Kiểm tra kết nối</button>
-            <button class="button button--primary" type="submit">Lưu cấu hình AI</button>
-          </div>
-        </form>
-      </section>
-
-      <section class="panel ai-chat-panel" aria-labelledby="ai-chat-title">
-        <header class="panel__header">
-          <div class="panel__heading">
-            <h2 class="panel__title" id="ai-chat-title">Hội thoại điều khiển</h2>
-          </div>
-          <div class="ai-quick-chips" id="ai-quick-chips">
-            <button class="lang-chip" type="button" data-ai-prompt="Chẩn đoán lỗi">Chẩn đoán lỗi</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Kiểm tra trạng thái hệ thống">Trạng thái</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Liệt kê sites">Sites</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Danh sách PHP">PHP</button>
-            <button class="lang-chip" type="button" data-ai-prompt="Liệt kê database">Databases</button>
-          </div>
-        </header>
-
-        <div class="ai-messages" id="ai-messages" role="log" aria-live="polite"></div>
-
-        <form class="ai-composer" id="ai-form">
-          <div class="ai-composer__wrap">
-            <div class="ai-slash-menu" id="ai-slash-menu" hidden></div>
-            <input class="field ai-composer__input" id="ai-input" type="text" autocomplete="off" placeholder="Nhập lệnh hoặc gõ / để xem lệnh nhanh…">
-          </div>
-          <button class="button button--danger" id="ai-stop" type="button" hidden>Dừng</button>
-          <button class="button button--primary" id="ai-send" type="submit">Gửi</button>
-        </form>
-      </section>
-    </section>
-
     <section class="tab-view" id="view-deploy" aria-labelledby="title-deploy" hidden>
       <header class="page-header">
         <div class="page-header__heading">
-          <h1 class="page-header__title" id="title-deploy">Deploy FTP</h1>
-          <p class="page-header__desc">Đẩy mã nguồn và DB lên host qua FTP/FTPS.</p>
+          <h1 class="page-header__title" id="title-deploy">Deploy Hosting</h1>
+          <p class="page-header__desc">Đẩy mã nguồn và DB lên host an toàn theo quy trình, hỗ trợ pre-check, so sánh và lịch sử.</p>
         </div>
         <div class="page-header__actions">
+          <button class="button" id="deploy-precheck-btn" type="button">Kiểm tra trước Deploy</button>
+          <button class="button" id="deploy-compare-btn" type="button">So sánh Local/Remote</button>
           <button class="button" id="deploy-preview-btn" type="button">Xem trước</button>
           <button class="button" id="deploy-test-btn" type="button">Test FTP</button>
           <button class="button" id="deploy-sync-db-btn" type="button">Đồng bộ DB</button>
@@ -758,6 +1480,14 @@
           <button class="button button--primary" id="deploy-run-btn" type="button">Deploy ngay</button>
         </div>
       </header>
+
+      <div class="step-bar">
+        <span class="step-pill step-pill--active">1. Dự án &amp; Chế độ</span>
+        <span class="step-pill">2. Hosting &amp; Môi trường</span>
+        <span class="step-pill">3. Pre-check &amp; So sánh</span>
+        <span class="step-pill">4. Tiến trình &amp; Kiểm tra URL</span>
+        <span class="step-pill">5. Lịch sử &amp; Khôi phục</span>
+      </div>
 
       <p class="notice" id="deploy-notice" role="status" hidden></p>
 
@@ -770,7 +1500,7 @@
         <section class="panel" aria-labelledby="deploy-project-title">
           <header class="panel__header">
             <div class="panel__heading">
-              <h2 class="panel__title" id="deploy-project-title">1. Dự án &amp; Dữ liệu</h2>
+              <h2 class="panel__title" id="deploy-project-title">1. Dự án &amp; Chế độ nhanh</h2>
               <span class="status status--installed" id="deploy-env-badge">Chưa chọn</span>
             </div>
           </header>
@@ -789,6 +1519,14 @@
                 <span class="form-field__label">Database Local</span>
                 <select class="field" id="deploy-local-db"></select>
               </label>
+            </div>
+
+            <div class="filter-strip" id="deploy-quick-modes">
+              <button class="preset-chip preset-chip--active" type="button" data-quick-mode="changed">File thay đổi</button>
+              <button class="preset-chip" type="button" data-quick-mode="full">Toàn bộ</button>
+              <button class="preset-chip" type="button" data-quick-mode="assets">Giao diện (CSS/JS/Blade)</button>
+              <button class="preset-chip" type="button" data-quick-mode="upload">Upload</button>
+              <button class="preset-chip" type="button" data-quick-mode="database">Chỉ Database</button>
             </div>
 
             <div class="deploy-checks">
@@ -860,6 +1598,7 @@
               </div>
             </details>
 
+            <div class="check-list" id="deploy-precheck-box" hidden></div>
             <div class="exec-log" id="deploy-preview-box" hidden></div>
           </div>
         </section>
@@ -867,9 +1606,9 @@
         <section class="panel" aria-labelledby="deploy-host-title">
           <header class="panel__header">
             <div class="panel__heading">
-              <h2 class="panel__title" id="deploy-host-title">2. Cấu hình Host &amp; FTP</h2>
+              <h2 class="panel__title" id="deploy-host-title">2. Cấu hình Host &amp; Môi trường</h2>
             </div>
-            <div class="panel__controls">
+            <div class="panel__controls filter-strip">
               <select class="field field--compact" id="deploy-profile-select" aria-label="Chọn hồ sơ host đã lưu"></select>
               <button class="button button--compact" id="deploy-profile-save" type="button">Lưu hồ sơ</button>
               <button class="button button--compact button--danger" id="deploy-profile-delete" type="button">Xóa</button>
@@ -884,16 +1623,21 @@
                 <span class="form-field__label">Tên hồ sơ</span>
                 <input class="field" id="deploy-profile-name" type="text" placeholder="Host Demo Nasani">
               </label>
+              <label class="form-field" for="deploy-environment">
+                <span class="form-field__label">Môi trường</span>
+                <select class="field" id="deploy-environment">
+                  <option class="field__option" value="demo">Demo</option>
+                  <option class="field__option" value="staging">Staging</option>
+                  <option class="field__option" value="production">Production</option>
+                </select>
+              </label>
               <label class="form-field" for="deploy-protocol">
                 <span class="form-field__label">Giao thức</span>
                 <select class="field" id="deploy-protocol">
                   <option class="field__option" value="ftp">FTP (Port 21)</option>
                   <option class="field__option" value="ftps">FTPS (Explicit TLS)</option>
+                  <option class="field__option" value="sftp">SFTP (SSH)</option>
                 </select>
-              </label>
-              <label class="form-field" for="deploy-host">
-                <span class="form-field__label">FTP Host / IP</span>
-                <input class="field" id="deploy-host" type="text" placeholder="ftp.example.com">
               </label>
               <label class="form-field" for="deploy-port">
                 <span class="form-field__label">Port</span>
@@ -902,23 +1646,28 @@
             </div>
 
             <div class="deploy-grid-4">
+              <label class="form-field" for="deploy-host">
+                <span class="form-field__label">Host / IP</span>
+                <input class="field" id="deploy-host" type="text" placeholder="ftp.example.com">
+              </label>
               <label class="form-field" for="deploy-user">
-                <span class="form-field__label">FTP User</span>
+                <span class="form-field__label">User</span>
                 <input class="field" id="deploy-user" type="text" placeholder="username">
               </label>
               <label class="form-field" for="deploy-pass">
-                <span class="form-field__label">FTP Password</span>
+                <span class="form-field__label">Password</span>
                 <input class="field" id="deploy-pass" type="password" placeholder="••••••••">
               </label>
               <label class="form-field" for="deploy-remote-path">
                 <span class="form-field__label">Thư mục trên Host</span>
                 <input class="field" id="deploy-remote-path" type="text" value="/public_html" placeholder="/public_html">
               </label>
-              <label class="form-field" for="deploy-demo-url">
-                <span class="form-field__label">URL Demo (APP_URL)</span>
-                <input class="field" id="deploy-demo-url" type="url" placeholder="https://demo.domain.com">
-              </label>
             </div>
+
+            <label class="form-field" for="deploy-demo-url">
+              <span class="form-field__label">URL Demo / Production (APP_URL)</span>
+              <input class="field" id="deploy-demo-url" type="url" placeholder="https://demo.domain.com">
+            </label>
 
             <details class="scaffold-advanced">
               <summary class="scaffold-advanced__summary">Database Host (DB Name, User, Pass)</summary>
@@ -962,7 +1711,7 @@
             <div class="panel" id="deploy-remote-browser" hidden>
               <header class="panel__header">
                 <div class="panel__heading">
-                  <h3 class="panel__title">Trình duyệt tệp &amp; Domain trên Host (FTP)</h3>
+                  <h3 class="panel__title">Trình duyệt tệp &amp; Domain trên Host</h3>
                 </div>
                 <div class="panel__controls">
                   <button class="button button--compact" id="deploy-remote-up" type="button">.. Lên</button>
@@ -988,10 +1737,10 @@
                   <table class="data-table">
                     <thead class="data-table__head">
                       <tr class="data-table__row">
-                        <th class="data-table__header">Tên</th>
-                        <th class="data-table__header">Kích thước</th>
-                        <th class="data-table__header">Ngày sửa</th>
-                        <th class="data-table__header">Thao tác</th>
+                        <th class="data-table__column" scope="col">Tên</th>
+                        <th class="data-table__column" scope="col">Kích thước</th>
+                        <th class="data-table__column" scope="col">Ngày sửa</th>
+                        <th class="data-table__column" scope="col">Thao tác</th>
                       </tr>
                     </thead>
                     <tbody class="data-table__body" id="deploy-remote-tbody"></tbody>
@@ -1008,7 +1757,8 @@
               <h2 class="panel__title" id="deploy-result-title">3. Kết quả Deploy</h2>
               <span class="status status--running" id="deploy-result-badge">Thành công</span>
             </div>
-            <div class="panel__controls">
+            <div class="panel__controls filter-strip">
+              <button class="button button--compact" id="deploy-verify-url-btn" type="button">Kiểm tra website</button>
               <button class="button button--primary button--compact" id="deploy-open-demo" type="button" hidden>Mở trang Demo ↗</button>
             </div>
           </header>
@@ -1016,9 +1766,429 @@
             <div class="exec-log" id="deploy-result-log"></div>
           </div>
         </section>
+
+        <section class="panel" aria-labelledby="deploy-history-title">
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h2 class="panel__title" id="deploy-history-title">Lịch sử Deploy</h2>
+            </div>
+            <button class="button button--quiet button--compact" id="deploy-history-refresh" type="button">↻ Tải lại</button>
+          </header>
+          <ul class="activity-list" id="deploy-history-list"></ul>
+        </section>
       </div>
     </section>
   </main>
+
+  <aside class="ai-widget" aria-label="Trợ lý MyStack">
+    <section class="ai-window" id="ai-window" aria-labelledby="title-assistant" hidden>
+      <header class="ai-window__header">
+        <div class="ai-window__heading">
+          <h2 class="ai-window__title" id="title-assistant">Trợ lý AI</h2>
+          <span class="status status--installed" id="ai-mode-badge">Offline Engine</span>
+        </div>
+        <button class="button button--quiet button--compact" id="ai-minimize" type="button" aria-label="Thu gọn trợ lý" title="Thu gọn">−</button>
+      </header>
+      <div class="ai-window__tools">
+        <button class="button button--quiet button--compact" id="ai-toggle-settings" type="button" aria-controls="ai-settings-panel" aria-expanded="false">Cài đặt AI</button>
+        <button class="button button--quiet button--compact" id="ai-clear-chat" type="button">Xóa hội thoại</button>
+      </div>
+      <section class="panel" id="ai-settings-panel" aria-labelledby="ai-settings-title" hidden>
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title" id="ai-settings-title">Cấu hình AI Provider</h2>
+          </div>
+        </header>
+        <form class="ai-settings-form" id="ai-settings-form">
+          <label class="form-field" for="ai-provider">
+            <span class="form-field__label">Chế độ xử lý</span>
+            <select class="field" id="ai-provider" name="provider">
+              <option class="field__option" value="local">Offline Engine (Không cần API Key)</option>
+              <option class="field__option" value="gemini">Google Gemini API</option>
+              <option class="field__option" value="openai">OpenAI / Ollama / Tương thích</option>
+            </select>
+          </label>
+          <label class="form-field" id="ai-field-model" for="ai-model">
+            <span class="form-field__label">Model</span>
+            <input class="field" id="ai-model" name="model" type="text" list="ai-model-presets" placeholder="gemini-2.5-flash hoặc gpt-4o-mini">
+            <datalist class="field__datalist" id="ai-model-presets"></datalist>
+          </label>
+          <label class="form-field" id="ai-field-base-url" for="ai-base-url">
+            <span class="form-field__label">Base URL (OpenAI-compatible)</span>
+            <input class="field" id="ai-base-url" name="baseUrl" type="url" list="ai-baseurl-presets" placeholder="https://api.openai.com/v1">
+            <datalist class="field__datalist" id="ai-baseurl-presets">
+              <option class="field__option" value="https://api.openai.com/v1"></option>
+              <option class="field__option" value="http://localhost:11434/v1"></option>
+              <option class="field__option" value="https://api.deepseek.com/v1"></option>
+              <option class="field__option" value="https://api.groq.com/openai/v1"></option>
+            </datalist>
+          </label>
+          <label class="form-field" id="ai-field-api-key" for="ai-api-key">
+            <span class="form-field__label">API Key <span class="item-name__sub" id="ai-key-status"></span></span>
+            <input class="field" id="ai-api-key" name="apiKey" type="password" placeholder="Nhập API key mới (để trống để giữ nguyên)">
+          </label>
+          <p class="notice ai-settings-notice" id="ai-settings-notice" role="status" hidden></p>
+          <div class="ai-settings-actions">
+            <button class="button button--quiet" id="ai-clear-key-btn" type="button">Xóa API Key</button>
+            <button class="button" id="ai-test-btn" type="button">Kiểm tra kết nối</button>
+            <button class="button button--primary" type="submit">Lưu cấu hình AI</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="ai-chat-panel" id="ai-chat-panel">
+        <div class="ai-quick-chips" aria-label="Lệnh nhanh" role="group">
+          <button class="lang-chip" type="button" data-ai-prompt="/check">/check</button>
+          <button class="lang-chip" type="button" data-ai-prompt="/nasani">/nasani</button>
+          <button class="lang-chip" type="button" data-ai-prompt="/performance">/performance</button>
+          <button class="lang-chip" type="button" data-ai-prompt="/deploy">/deploy</button>
+          <button class="lang-chip" type="button" data-ai-prompt="/backup">/backup</button>
+        </div>
+        <div class="ai-messages" id="ai-messages" role="log" aria-live="polite"></div>
+
+        <form class="ai-composer" id="ai-form">
+          <div class="ai-composer__wrap">
+            <div class="ai-slash-menu" id="ai-slash-menu" hidden></div>
+            <input class="field ai-composer__input" id="ai-input" aria-label="Tin nhắn cho trợ lý" type="text" autocomplete="off" placeholder="Nhập lệnh hoặc gõ / để xem lệnh nhanh…">
+          </div>
+          <button class="button button--danger" id="ai-stop" type="button" hidden>Dừng</button>
+          <button class="button button--primary" id="ai-send" type="submit">Gửi</button>
+        </form>
+      </div>
+    </section>
+    <button class="ai-launcher" id="ai-launcher" type="button" aria-controls="ai-window" aria-expanded="false">
+      <svg class="ai-launcher__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path class="ai-launcher__outline" d="M5 5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V8a3 3 0 0 1 3-3Z"></path>
+        <path class="ai-launcher__detail" d="M8 10v1m7-1v1m-6 3h5"></path>
+      </svg>
+      <span class="ai-launcher__label">Trợ lý AI</span>
+    </button>
+  </aside>
+
+  <dialog class="modal modal--scaffold" id="scaffold-dialog" aria-labelledby="scaffold-title">
+    <form class="modal__box" id="scaffold-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="scaffold-title">⚡ Tạo nhanh dự án mới (Wizard 4 bước)</h2>
+        <button class="button button--quiet button--compact" id="scaffold-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+
+      <div class="preset-strip" id="scaffold-presets"></div>
+
+      <div class="wizard-steps" id="scaffold-wizard-steps">
+        <button class="wizard-step wizard-step--active" type="button" data-wiz-step="1">
+          <span class="wizard-step__num">1</span>
+          <span class="wizard-step__label">Thông tin</span>
+        </button>
+        <button class="wizard-step" type="button" data-wiz-step="2">
+          <span class="wizard-step__num">2</span>
+          <span class="wizard-step__label">Mã nguồn</span>
+        </button>
+        <button class="wizard-step" type="button" data-wiz-step="3">
+          <span class="wizard-step__num">3</span>
+          <span class="wizard-step__label">Database</span>
+        </button>
+        <button class="wizard-step" type="button" data-wiz-step="4">
+          <span class="wizard-step__num">4</span>
+          <span class="wizard-step__label">Xác nhận</span>
+        </button>
+      </div>
+
+      <div class="scaffold-layout">
+        <div class="scaffold-form">
+          <section class="scaffold-section" data-wiz-pane="1">
+            <h3 class="scaffold-section__title">1. Thông tin dự án &amp; Domain</h3>
+            <label class="form-field" for="scaffold-project-name">
+              <span class="form-field__label">Tên dự án (tự chuẩn hóa chữ thường, khoảng trắng → _)</span>
+              <input class="field" id="scaffold-project-name" name="projectName" type="text" placeholder="ví dụ: shop_moi_26" required>
+            </label>
+            <div class="scaffold-row">
+              <select class="field" id="scaffold-parent-mode" name="parentMode" aria-label="Chế độ thư mục cha">
+                <option class="field__option" value="existing">Chọn thư mục có sẵn trong www/</option>
+                <option class="field__option" value="new">Tạo thư mục cha mới</option>
+                <option class="field__option" value="root">Thư mục gốc www/</option>
+              </select>
+              <select class="field" id="scaffold-parent-select" name="parentExisting" aria-label="Chọn thư mục cha"></select>
+              <input class="field" id="scaffold-parent-new" name="parentNew" type="text" placeholder="ví dụ: 26t12" hidden>
+            </div>
+            <div class="scaffold-path-box">
+              <code class="scaffold-path-box__code" id="scaffold-path-preview">www/</code>
+              <span class="scaffold-path-box__badge" id="scaffold-parent-status">Thư mục gốc</span>
+            </div>
+            <div class="deploy-grid-2">
+              <label class="form-field" for="scaffold-access-mode">
+                <span class="form-field__label">Kiểu đường dẫn</span>
+                <select class="field" id="scaffold-access-mode" name="accessMode">
+                  <option class="field__option" value="vhost">Domain ảo (.test)</option>
+                  <option class="field__option" value="path">Đường dẫn đích (localhost)</option>
+                </select>
+              </label>
+              <label class="form-field" for="scaffold-php-runtime">
+                <span class="form-field__label">PHP Runtime</span>
+                <select class="field" id="scaffold-php-runtime" name="phpRuntime"></select>
+              </label>
+            </div>
+            <label class="check-item" for="scaffold-https">
+              <input class="check-item__input" id="scaffold-https" name="https" type="checkbox">
+              <span class="check-item__label">Bật HTTPS cho domain dự án</span>
+            </label>
+          </section>
+
+          <section class="scaffold-section" data-wiz-pane="2" hidden>
+            <h3 class="scaffold-section__title">2. Chọn mã nguồn</h3>
+            <div class="scaffold-row">
+              <select class="field" id="scaffold-source-type" name="sourceType">
+                <option class="field__option" value="folder">Clone từ dự án trong www</option>
+                <option class="field__option" value="zip">Giải nén từ file .zip</option>
+                <option class="field__option" value="git">Clone từ Git repository</option>
+              </select>
+              <select class="field" id="scaffold-source-folder" name="sourceFolder"></select>
+              <select class="field" id="scaffold-source-zip" name="sourceZip" hidden></select>
+            </div>
+            <label class="form-field" id="scaffold-git-row" for="scaffold-git-url" hidden>
+              <span class="form-field__label">Git Repository URL</span>
+              <input class="field" id="scaffold-git-url" name="gitUrl" type="url" placeholder="https://github.com/org/repo.git">
+            </label>
+            <div class="inline-create" id="scaffold-zip-pick-row" hidden>
+              <button class="button" id="scaffold-pick-zip" type="button">Chọn file .zip khác…</button>
+              <span class="item-name__sub" id="scaffold-zip-picked-label">Mặc định từ danh sách</span>
+            </div>
+            <select class="field" id="scaffold-speed-mode" name="speedMode">
+              <option class="field__option" value="turbo">Siêu tốc (robocopy /MT:64 + Junction node_modules &amp; vendor)</option>
+              <option class="field__option" value="full">Độc lập hoàn toàn (sao chép toàn bộ)</option>
+            </select>
+          </section>
+
+          <section class="scaffold-section" data-wiz-pane="3" hidden>
+            <h3 class="scaffold-section__title">3. Cơ sở dữ liệu (utf8mb4_unicode_ci)</h3>
+            <div class="scaffold-row">
+              <input class="field" id="scaffold-db-name" name="dbName" type="text" readonly>
+              <button class="button button--quiet" id="scaffold-db-custom-toggle" type="button">Tùy chỉnh tên DB</button>
+            </div>
+            <select class="field" id="scaffold-db-mode" name="dbMode">
+              <option class="field__option" value="empty">Tạo DB rỗng</option>
+              <option class="field__option" value="sample">Nạp CSDL mẫu (.sql)</option>
+              <option class="field__option" value="clone">Clone từ DB có sẵn</option>
+              <option class="field__option" value="none">Không tạo DB</option>
+            </select>
+            <label class="form-field" id="scaffold-clone-db-row" for="scaffold-clone-db-select" hidden>
+              <span class="form-field__label">Chọn DB nguồn để clone</span>
+              <select class="field" id="scaffold-clone-db-select"></select>
+            </label>
+            <div class="inline-create" id="scaffold-sql-sample-row" hidden>
+              <select class="field" id="scaffold-sql-select" name="sqlSample"></select>
+              <button class="button button--quiet" id="scaffold-open-sql-dir" type="button">Thư mục mẫu</button>
+            </div>
+            <div class="inline-create" id="scaffold-sql-row" hidden>
+              <input class="field" id="scaffold-sql-path" name="sqlFile" type="text" placeholder="Chọn mẫu ở trên hoặc chọn file .sql khác…">
+              <button class="button" id="scaffold-pick-sql" type="button">Chọn .sql khác…</button>
+            </div>
+            <div class="scaffold-row">
+              <label class="form-field" for="scaffold-db-host">
+                <span class="form-field__label">DB_HOST</span>
+                <input class="field" id="scaffold-db-host" name="dbHost" type="text" value="127.0.0.1">
+              </label>
+              <label class="form-field" for="scaffold-db-port">
+                <span class="form-field__label">DB_PORT</span>
+                <input class="field" id="scaffold-db-port" name="dbPort" type="number" min="1" max="65535" value="3306">
+              </label>
+            </div>
+            <div class="form-field">
+              <label class="form-field__label" for="scaffold-random-key">RANDOMKEY</label>
+              <div class="inline-create">
+                <input class="field" id="scaffold-random-key" name="randomKey" type="text" maxlength="64">
+                <button class="button button--quiet" id="scaffold-regen-key" type="button">Sinh mã mới</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="scaffold-section" data-wiz-pane="4" hidden>
+            <h3 class="scaffold-section__title">4. Xác nhận &amp; Tùy chọn sau khi tạo</h3>
+            <div class="check-list" id="scaffold-summary-list"></div>
+            <div class="deploy-checks">
+              <label class="check-item" for="scaffold-overwrite">
+                <input class="check-item__input" id="scaffold-overwrite" name="overwrite" type="checkbox">
+                <span class="check-item__label">Ghi đè thư mục đã có</span>
+              </label>
+              <label class="check-item" for="scaffold-autosync">
+                <input class="check-item__input" id="scaffold-autosync" name="autoSync" type="checkbox" checked>
+                <span class="check-item__label">Tự đồng bộ hosts sau khi tạo</span>
+              </label>
+              <label class="check-item" for="scaffold-open-editor-after">
+                <input class="check-item__input" id="scaffold-open-editor-after" type="checkbox" checked>
+                <span class="check-item__label">Mở Editor sau khi tạo</span>
+              </label>
+              <label class="check-item" for="scaffold-open-web-after">
+                <input class="check-item__input" id="scaffold-open-web-after" type="checkbox">
+                <span class="check-item__label">Mở Website sau khi tạo</span>
+              </label>
+              <label class="check-item" for="scaffold-open-admin-after">
+                <input class="check-item__input" id="scaffold-open-admin-after" type="checkbox">
+                <span class="check-item__label">Mở trang Admin sau khi tạo</span>
+              </label>
+              <label class="check-item" for="scaffold-run-composer">
+                <input class="check-item__input" id="scaffold-run-composer" type="checkbox">
+                <span class="check-item__label">Chạy composer install sau khi tạo</span>
+              </label>
+            </div>
+            <div class="install-progress" id="scaffold-progress-box" hidden>
+              <label class="form-field__label" for="scaffold-progress-bar" id="scaffold-progress-label">Đang tạo…</label>
+              <progress class="install-progress__bar" id="scaffold-progress-bar" max="100" value="0"></progress>
+            </div>
+          </section>
+        </div>
+
+        <aside class="scaffold-preview">
+          <div class="scaffold-preview__head">
+            <h3 class="scaffold-section__title">Xem trước .env</h3>
+            <button class="button button--quiet button--compact" id="scaffold-copy-env" type="button">Copy .env</button>
+          </div>
+          <pre class="scaffold-env" id="scaffold-env-preview"></pre>
+          <div class="scaffold-meta">
+            <div class="scaffold-meta__item">
+              <span class="scaffold-meta__label">Domain:</span>
+              <code class="inline-code" id="scaffold-domain-preview">—</code>
+            </div>
+            <div class="scaffold-meta__item">
+              <span class="scaffold-meta__label">Database:</span>
+              <code class="inline-code" id="scaffold-db-preview">—</code>
+            </div>
+          </div>
+          <button class="button button--quiet button--compact" id="scaffold-save-preset-btn" type="button">+ Lưu cấu hình làm Preset</button>
+        </aside>
+      </div>
+
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="scaffold-prev-btn" type="button" hidden>← Quay lại</button>
+        <button class="button button--quiet" id="scaffold-close-btn" type="button">Hủy</button>
+        <button class="button button--primary" id="scaffold-next-btn" type="button">Tiếp theo →</button>
+        <button class="button button--primary" id="scaffold-submit-btn" type="submit" hidden>⚡ Tạo dự án</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="site-create-dialog" aria-labelledby="site-create-title">
+    <form class="modal__box" id="site-create-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="site-create-title">Tạo dự án mới</h2>
+        <button class="button button--quiet button--compact" id="site-create-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <label class="form-field" for="site-create-mode">
+        <span class="form-field__label">Nguồn khởi tạo</span>
+        <select class="field" id="site-create-mode" name="mode">
+          <option class="field__option" value="plain">Mẫu trống · PHP thuần (index.php)</option>
+          <option class="field__option" value="public">Mẫu trống · Public root (public/index.php)</option>
+          <option class="field__option" value="existing">Chọn thư mục dự án có sẵn</option>
+          <option class="field__option" value="clone">Nhân bản từ dự án mẫu trong www</option>
+          <option class="field__option" value="zip">Giải nén từ file .zip</option>
+        </select>
+      </label>
+      <div class="form-field" id="site-existing-row" hidden>
+        <label class="form-field__label" for="site-create-existing-path">Đường dẫn thư mục dự án</label>
+        <div class="inline-create">
+          <input class="field" id="site-create-existing-path" name="existingPath" type="text" placeholder="ví dụ: 26t12/du-an-cua-toi">
+          <button class="button" id="site-pick-existing" type="button">Chọn thư mục…</button>
+        </div>
+      </div>
+      <div class="form-field" id="site-parent-row">
+        <label class="form-field__label" for="site-create-parent-path">Thư mục lưu (mặc định: www)</label>
+        <div class="inline-create">
+          <input class="field" id="site-create-parent-path" name="parentPath" type="text" placeholder="ví dụ: 26t12">
+          <button class="button" id="site-pick-parent" type="button">Chọn thư mục…</button>
+        </div>
+      </div>
+      <label class="form-field" for="site-create-name">
+        <span class="form-field__label">Tên site / domain</span>
+        <input class="field" id="site-create-name" name="name" type="text" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="63" placeholder="ví dụ: shop-moi" required>
+      </label>
+      <label class="form-field" id="site-clone-row" for="site-create-source" hidden>
+        <span class="form-field__label">Chọn dự án mẫu trong www</span>
+        <select class="field" id="site-create-source" name="sourceSite"></select>
+      </label>
+      <div class="form-field" id="site-zip-row" hidden>
+        <span class="form-field__label">Tệp nén .zip</span>
+        <div class="inline-create">
+          <button class="button" id="site-pick-zip" type="button">Chọn file .zip…</button>
+          <span class="item-name__sub" id="site-zip-label">Chưa chọn tệp nào</span>
+        </div>
+      </div>
+      <label class="check-item" for="site-create-autosync">
+        <input class="check-item__input" id="site-create-autosync" name="autoSync" type="checkbox" checked>
+        <span class="check-item__label">Tự đồng bộ hosts sau khi tạo</span>
+      </label>
+      <footer class="modal__actions">
+        <button class="button button--primary" type="submit">Tạo dự án</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="db-restore-dialog" aria-labelledby="db-restore-title">
+    <form class="modal__box" id="db-restore-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="db-restore-title">Xác nhận phục hồi Database (Local)</h2>
+        <button class="button button--quiet button--compact" id="db-restore-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <div class="panel-body">
+        <div class="check-list" id="db-restore-meta"></div>
+        <p class="notice notice--error">Cảnh báo: Dữ liệu hiện có trong database đích có thể bị ghi đè khi nạp file SQL.</p>
+        <label class="check-item" for="db-restore-backup-first">
+          <input class="check-item__input" id="db-restore-backup-first" type="checkbox" checked>
+          <span class="check-item__label">Tự động backup database hiện tại trước khi ghi đè</span>
+        </label>
+      </div>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="db-restore-abort" type="button">Hủy</button>
+        <button class="button button--danger" type="submit">Xác nhận phục hồi</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal modal--wide" id="config-editor-dialog" aria-labelledby="config-editor-title">
+    <form class="modal__box" id="config-editor-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="config-editor-title">Chỉnh sửa cấu hình</h2>
+        <button class="button button--quiet button--compact" id="config-editor-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <div class="panel-body">
+        <span class="metric-card__sub" id="config-editor-meta"></span>
+        <textarea class="code-editor" id="config-editor-text" rows="18" spellcheck="false"></textarea>
+      </div>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="config-editor-abort" type="button">Hủy</button>
+        <button class="button button--primary" type="submit">Lưu cấu hình</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="generic-confirm-dialog" aria-labelledby="generic-confirm-title">
+    <form class="modal__box" id="generic-confirm-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="generic-confirm-title">Xác nhận</h2>
+        <button class="button button--quiet button--compact" id="generic-confirm-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <p class="modal__desc" id="generic-confirm-desc"></p>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="generic-confirm-abort" type="button">Hủy</button>
+        <button class="button button--primary" id="generic-confirm-submit" type="submit">Xác nhận</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="generic-prompt-dialog" aria-labelledby="generic-prompt-title">
+    <form class="modal__box" id="generic-prompt-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="generic-prompt-title">Nhập thông tin</h2>
+        <button class="button button--quiet button--compact" id="generic-prompt-cancel" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <label class="form-field" for="generic-prompt-input">
+        <span class="form-field__label" id="generic-prompt-label"></span>
+        <input class="field" id="generic-prompt-input" type="text" required>
+      </label>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="generic-prompt-abort" type="button">Hủy</button>
+        <button class="button button--primary" id="generic-prompt-submit" type="submit">Xác nhận</button>
+      </footer>
+    </form>
+  </dialog>
 
   <dialog class="modal" id="ml-confirm-dialog" aria-labelledby="ml-confirm-title">
     <form class="modal__box" id="ml-confirm-form">
@@ -1077,206 +2247,6 @@
     </form>
   </dialog>
 
-  <dialog class="modal" id="site-create-dialog" aria-labelledby="site-create-title">
-    <form class="modal__box" id="site-create-form">
-      <header class="modal__header">
-        <h2 class="modal__title" id="site-create-title">Tạo dự án mới</h2>
-        <button class="button button--quiet button--compact" id="site-create-cancel" type="button" aria-label="Đóng">✕</button>
-      </header>
-      <p class="modal__desc">Tạo mới trong <code class="inline-code">www</code> (hoặc thư mục con như <code class="inline-code">www/26t12</code>), hoặc trỏ tới thư mục dự án có sẵn.</p>
-      <label class="form-field" for="site-create-mode">
-        <span class="form-field__label">Nguồn khởi tạo</span>
-        <select class="field" id="site-create-mode" name="mode">
-          <option class="field__option" value="plain">Mẫu trống · PHP thuần (index.php)</option>
-          <option class="field__option" value="public">Mẫu trống · Public root (public/index.php)</option>
-          <option class="field__option" value="existing">Chọn thư mục dự án có sẵn</option>
-          <option class="field__option" value="clone">Nhân bản từ dự án mẫu trong www</option>
-          <option class="field__option" value="zip">Giải nén từ file .zip (tự đổi tên thư mục)</option>
-        </select>
-      </label>
-      <div class="form-field" id="site-existing-row" hidden>
-        <label class="form-field__label" for="site-create-existing-path">Đường dẫn thư mục dự án</label>
-        <div class="inline-create">
-          <input class="field" id="site-create-existing-path" name="existingPath" type="text" placeholder="ví dụ: 26t12/du-an-cua-toi">
-          <button class="button" id="site-pick-existing" type="button">Chọn thư mục…</button>
-        </div>
-      </div>
-      <div class="form-field" id="site-parent-row">
-        <label class="form-field__label" for="site-create-parent-path">Thư mục lưu (tùy chọn, mặc định: www)</label>
-        <div class="inline-create">
-          <input class="field" id="site-create-parent-path" name="parentPath" type="text" placeholder="mặc định: www (ví dụ: 26t12)">
-          <button class="button" id="site-pick-parent" type="button">Chọn thư mục…</button>
-        </div>
-      </div>
-      <label class="form-field" for="site-create-name">
-        <span class="form-field__label">Tên site / domain (chữ thường, số, gạch ngang)</span>
-        <input class="field" id="site-create-name" name="name" type="text" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="63" placeholder="ví dụ: shop-moi" required>
-      </label>
-      <label class="form-field" id="site-clone-row" for="site-create-source" hidden>
-        <span class="form-field__label">Chọn dự án mẫu trong www</span>
-        <select class="field" id="site-create-source" name="sourceSite"></select>
-      </label>
-      <div class="form-field" id="site-zip-row" hidden>
-        <span class="form-field__label">Tệp nén .zip</span>
-        <div class="inline-create">
-          <button class="button" id="site-pick-zip" type="button">Chọn file .zip…</button>
-          <span class="item-name__sub" id="site-zip-label">Chưa chọn tệp nào</span>
-        </div>
-      </div>
-      <label class="check-item" for="site-create-autosync">
-        <input class="check-item__input" id="site-create-autosync" name="autoSync" type="checkbox" checked>
-        <span class="check-item__label">Tự đồng bộ hosts sau khi tạo</span>
-      </label>
-      <footer class="modal__actions">
-        <button class="button button--primary" type="submit">Tạo dự án</button>
-      </footer>
-    </form>
-  </dialog>
-
-  <dialog class="modal modal--scaffold" id="scaffold-dialog" aria-labelledby="scaffold-title">
-    <form class="modal__box" id="scaffold-form">
-      <header class="modal__header">
-        <h2 class="modal__title" id="scaffold-title">⚡ Tạo nhanh dự án mới</h2>
-        <button class="button button--quiet button--compact" id="scaffold-cancel" type="button" aria-label="Đóng">✕</button>
-      </header>
-
-      <div class="scaffold-layout">
-        <div class="scaffold-form">
-          <section class="scaffold-section">
-            <h3 class="scaffold-section__title">1. Thư mục cha (Parent Folder)</h3>
-            <div class="scaffold-row">
-              <select class="field" id="scaffold-parent-mode" name="parentMode" aria-label="Chế độ thư mục cha">
-                <option class="field__option" value="existing">Chọn thư mục có sẵn trong www/</option>
-                <option class="field__option" value="new">Tạo thư mục cha mới</option>
-                <option class="field__option" value="root">Thư mục gốc www/</option>
-              </select>
-              <select class="field" id="scaffold-parent-select" name="parentExisting" aria-label="Chọn thư mục cha"></select>
-              <input class="field" id="scaffold-parent-new" name="parentNew" type="text" placeholder="ví dụ: 26t12" hidden>
-            </div>
-          </section>
-
-          <section class="scaffold-section">
-            <h3 class="scaffold-section__title">2. Tên dự án &amp; Đường dẫn</h3>
-            <label class="form-field" for="scaffold-project-name">
-              <span class="form-field__label">Tên dự án (tự chuẩn hóa chữ thường, khoảng trắng → _)</span>
-              <input class="field" id="scaffold-project-name" name="projectName" type="text" placeholder="ví dụ: shop_moi_26" required>
-            </label>
-            <div class="scaffold-path-box">
-              <code class="scaffold-path-box__code" id="scaffold-path-preview">www/</code>
-              <span class="scaffold-path-box__badge" id="scaffold-parent-status">Thư mục gốc</span>
-            </div>
-            <label class="form-field" for="scaffold-access-mode">
-              <span class="form-field__label">Kiểu đường dẫn truy cập (cấu hình .env)</span>
-              <select class="field" id="scaffold-access-mode" name="accessMode" aria-label="Kiểu đường dẫn truy cập">
-                <option class="field__option" value="vhost">🌐 Domain ảo (vd: https://du-an.test/)</option>
-                <option class="field__option" value="path">📁 Đường dẫn đích (vd: http://localhost/thang/du_an/)</option>
-              </select>
-            </label>
-          </section>
-
-          <section class="scaffold-section">
-            <h3 class="scaffold-section__title">3. Cơ sở dữ liệu MySQL (utf8mb4_unicode_ci)</h3>
-            <div class="scaffold-row">
-              <input class="field" id="scaffold-db-name" name="dbName" type="text" readonly aria-label="Tên database">
-              <button class="button button--quiet" id="scaffold-db-custom-toggle" type="button">Tùy chỉnh tên DB</button>
-            </div>
-            <select class="field" id="scaffold-db-mode" name="dbMode" aria-label="Chế độ khởi tạo DB">
-              <option class="field__option" value="empty">Tạo DB rỗng (sẵn sàng nạp dữ liệu)</option>
-              <option class="field__option" value="sample">Nạp CSDL mẫu (.sql)</option>
-              <option class="field__option" value="none">Không tạo DB (chỉ tạo mã nguồn &amp; .env)</option>
-            </select>
-            <div class="inline-create" id="scaffold-sql-sample-row" hidden>
-              <select class="field" id="scaffold-sql-select" name="sqlSample" aria-label="Chọn file SQL mẫu"></select>
-              <button class="button button--quiet" id="scaffold-open-sql-dir" type="button" title="Mở thư mục chứa các file .sql mẫu">📁 Thư mục mẫu</button>
-            </div>
-            <div class="inline-create" id="scaffold-sql-row" hidden>
-              <input class="field" id="scaffold-sql-path" name="sqlFile" type="text" placeholder="Chọn mẫu ở trên hoặc chọn file .sql khác…">
-              <button class="button" id="scaffold-pick-sql" type="button">Chọn .sql khác…</button>
-            </div>
-          </section>
-
-          <section class="scaffold-section">
-            <h3 class="scaffold-section__title">4. Nguồn mã nguồn &amp; Chế độ tốc độ</h3>
-            <div class="scaffold-row">
-              <select class="field" id="scaffold-source-type" name="sourceType" aria-label="Loại nguồn">
-                <option class="field__option" value="folder">Clone từ dự án trong www / www/thư mục</option>
-                <option class="field__option" value="zip">Giải nén từ file .zip</option>
-              </select>
-              <select class="field" id="scaffold-source-folder" name="sourceFolder" aria-label="Chọn dự án nguồn"></select>
-              <select class="field" id="scaffold-source-zip" name="sourceZip" aria-label="Chọn file zip" hidden></select>
-            </div>
-            <div class="inline-create" id="scaffold-zip-pick-row" hidden>
-              <button class="button" id="scaffold-pick-zip" type="button">Chọn file .zip khác…</button>
-              <span class="item-name__sub" id="scaffold-zip-picked-label">Mặc định từ danh sách</span>
-            </div>
-            <select class="field" id="scaffold-speed-mode" name="speedMode" aria-label="Chế độ tốc độ">
-              <option class="field__option" value="turbo">⚡ Siêu tốc (robocopy /MT:64 + Junction node_modules &amp; vendor)</option>
-              <option class="field__option" value="full">📦 Độc lập hoàn toàn (sao chép toàn bộ node_modules &amp; vendor)</option>
-            </select>
-          </section>
-
-          <details class="scaffold-advanced">
-            <summary class="scaffold-advanced__summary">5. Tùy chọn nâng cao (.env, DB Host/Port, Ghi đè)</summary>
-            <div class="scaffold-advanced__body">
-              <label class="form-field" for="scaffold-site-path">
-                <span class="form-field__label">SITE_PATH</span>
-                <input class="field" id="scaffold-site-path" name="sitePath" type="text" placeholder="/26t12/shop_moi/">
-              </label>
-              <div class="form-field">
-                <label class="form-field__label" for="scaffold-random-key">RANDOMKEY (MD5 32 ký tự)</label>
-                <div class="inline-create">
-                  <input class="field" id="scaffold-random-key" name="randomKey" type="text" maxlength="64">
-                  <button class="button button--quiet" id="scaffold-regen-key" type="button">Sinh mã mới</button>
-                </div>
-              </div>
-              <div class="scaffold-row">
-                <label class="form-field" for="scaffold-db-host">
-                  <span class="form-field__label">DB_HOST</span>
-                  <input class="field" id="scaffold-db-host" name="dbHost" type="text" value="127.0.0.1">
-                </label>
-                <label class="form-field" for="scaffold-db-port">
-                  <span class="form-field__label">DB_PORT</span>
-                  <input class="field" id="scaffold-db-port" name="dbPort" type="number" min="1" max="65535" value="3306">
-                </label>
-              </div>
-              <label class="check-item" for="scaffold-overwrite">
-                <input class="check-item__input" id="scaffold-overwrite" name="overwrite" type="checkbox">
-                <span class="check-item__label">Ghi đè thư mục đã có (nếu nạp bảng mẫu sẽ drop &amp; tạo lại DB)</span>
-              </label>
-              <label class="check-item" for="scaffold-autosync">
-                <input class="check-item__input" id="scaffold-autosync" name="autoSync" type="checkbox" checked>
-                <span class="check-item__label">Tự đồng bộ hosts sau khi tạo</span>
-              </label>
-            </div>
-          </details>
-        </div>
-
-        <aside class="scaffold-preview">
-          <div class="scaffold-preview__head">
-            <h3 class="scaffold-section__title">6. Xem trước file .env</h3>
-            <button class="button button--quiet button--compact" id="scaffold-copy-env" type="button">Copy .env</button>
-          </div>
-          <pre class="scaffold-env" id="scaffold-env-preview"></pre>
-          <div class="scaffold-meta">
-            <div class="scaffold-meta__item">
-              <span class="scaffold-meta__label">Domain truy cập:</span>
-              <code class="inline-code" id="scaffold-domain-preview">—</code>
-            </div>
-            <div class="scaffold-meta__item">
-              <span class="scaffold-meta__label">Database đích:</span>
-              <code class="inline-code" id="scaffold-db-preview">—</code>
-            </div>
-          </div>
-        </aside>
-      </div>
-
-      <footer class="modal__actions">
-        <button class="button button--quiet" id="scaffold-close-btn" type="button">Hủy</button>
-        <button class="button button--primary" id="scaffold-submit-btn" type="submit">⚡ Tạo dự án</button>
-      </footer>
-    </form>
-  </dialog>
-
   <dialog class="modal" id="dialog-drop-db" aria-labelledby="drop-db-title">
     <form class="modal__box" id="drop-db-form">
       <header class="modal__header">
@@ -1303,7 +2273,7 @@
       <div class="scaffold-advanced__body">
         <p class="item-name__sub" id="db-dup-desc"></p>
         <label class="form-field" for="db-dup-new-name">
-          <span class="form-field__label">Tên database khác (nếu muốn tạo mới không trùng)</span>
+          <span class="form-field__label">Tên database khác</span>
           <input class="field" id="db-dup-new-name" type="text" pattern="[A-Za-z0-9_-]{1,64}" maxlength="64" autocomplete="off">
         </label>
       </div>
@@ -1325,7 +2295,7 @@
       <div class="scaffold-advanced__body">
         <p class="item-name__sub" id="remote-db-dup-desc"></p>
         <label class="form-field" for="remote-db-new-name">
-          <span class="form-field__label">Tên database khác trên Host (nếu muốn đổi DB đích)</span>
+          <span class="form-field__label">Tên database khác trên Host</span>
           <input class="field" id="remote-db-new-name" type="text" autocomplete="off">
         </label>
       </div>
@@ -1345,40 +2315,36 @@
           <circle class="icon__shape" cx="11" cy="11" r="7"></circle>
           <line class="icon__shape" x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
-        <input class="command-box__input" id="command-input" type="search" placeholder="Gõ tên tab, site hoặc lệnh nhanh…">
+        <input class="command-box__input" id="command-input" aria-label="Tìm lệnh nhanh" type="search" placeholder="Gõ tên tab, dự án, database hoặc lệnh nhanh…">
         <kbd class="kbd">Esc</kbd>
       </div>
-      <div class="command-box__list" id="command-list">
-        <button class="command-item" type="button" data-cmd-view="services">
-          <span class="command-item__title">Chuyển đến Dịch vụ</span>
-          <span class="command-item__hint">Tab</span>
-        </button>
-        <button class="command-item" type="button" data-cmd-view="sites">
-          <span class="command-item__title">Quản lý Sites &amp; Virtual Host</span>
-          <span class="command-item__hint">Tab</span>
-        </button>
-        <button class="command-item" type="button" data-cmd-view="databases">
-          <span class="command-item__title">Mở Cơ sở dữ liệu</span>
-          <span class="command-item__hint">Tab</span>
-        </button>
-        <button class="command-item" type="button" data-cmd-view="tools">
-          <span class="command-item__title">Mở Công cụ (Mailpit, phpMyAdmin, Terminal)</span>
-          <span class="command-item__hint">Tab</span>
-        </button>
-        <button class="command-item" type="button" data-cmd-view="logs">
-          <span class="command-item__title">Xem Nhật ký</span>
-          <span class="command-item__hint">Tab</span>
-        </button>
-        <button class="command-item" type="button" data-cmd-view="settings">
-          <span class="command-item__title">Cài đặt cổng &amp; Khởi động cùng Windows</span>
-          <span class="command-item__hint">Tab</span>
-        </button>
-      </div>
+      <div class="command-box__list" id="command-list"></div>
+      <p class="command-box__empty" id="command-empty" role="status" hidden>Không tìm thấy lệnh phù hợp.</p>
     </div>
   </dialog>
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
+  <script class="document__script" src="components/store.js"></script>
+  <script class="document__script" src="components/toast.js"></script>
+  <script class="document__script" src="components/modal.js"></script>
+  <script class="document__script" src="components/dropdown.js"></script>
+  <script class="document__script" src="components/progress.js"></script>
+  <script class="document__script" src="modules/dashboard.js"></script>
+  <script class="document__script" src="modules/services.js"></script>
+  <script class="document__script" src="modules/projects.js"></script>
+  <script class="document__script" src="modules/project-detail.js"></script>
+  <script class="document__script" src="modules/scaffold.js"></script>
+  <script class="document__script" src="modules/database.js"></script>
+  <script class="document__script" src="modules/backup.js"></script>
+  <script class="document__script" src="modules/nasani.js"></script>
+  <script class="document__script" src="modules/multilang.js"></script>
+  <script class="document__script" src="modules/deploy.js"></script>
+  <script class="document__script" src="modules/terminal.js"></script>
+  <script class="document__script" src="modules/git.js"></script>
+  <script class="document__script" src="modules/logs.js"></script>
+  <script class="document__script" src="modules/settings.js"></script>
+  <script class="document__script" src="modules/assistant.js"></script>
   <script class="document__script" src="app.js"></script>
 </body>
 </html>

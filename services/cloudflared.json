@@ -1,0 +1,10 @@
+{
+  "id": "cloudflared",
+  "name": "Cloudflare Tunnel",
+  "type": "tool",
+  "category": "tunnel",
+  "format": "file",
+  "installDir": "bin/cloudflared/cloudflared.exe",
+  "downloadUrl": "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe",
+  "order": 70
+}
