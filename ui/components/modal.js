@@ -86,6 +86,28 @@
       dialog.showModal();
       input.focus();
       input.select();
+    },
+
+    openDetailReport({ title, rows = [], logText = '' }) {
+      const dialog = document.querySelector('#job-detail-dialog');
+      if (!dialog) return;
+      document.querySelector('#job-detail-title').textContent = title || 'Chi tiết';
+      const summaryEl = document.querySelector('#job-detail-summary');
+      summaryEl.replaceChildren(...rows.map(row => {
+        const div = mystack.makeEl('div', 'check-row');
+        div.append(
+          mystack.makeEl('span', 'job-row__meta', row.label || ''),
+          mystack.makeEl('strong', 'job-row__title', row.value ?? '—')
+        );
+        return div;
+      }));
+      summaryEl.hidden = rows.length === 0;
+      const logEl = document.querySelector('#job-detail-log');
+      logEl.textContent = logText || 'Không có dữ liệu chi tiết.';
+      const close = () => dialog.close();
+      document.querySelector('#job-detail-close').onclick = close;
+      document.querySelector('#job-detail-ok').onclick = close;
+      dialog.showModal();
     }
   };
 })();

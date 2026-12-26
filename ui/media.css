@@ -15,7 +15,8 @@
   .scaffold-layout,
   .multilang-lang-grid,
   .dash-grid,
-  .git-layout {
+  .git-layout,
+  .deploy-compare-grid {
     grid-template-columns: 1fr;
   }
 

@@ -22,6 +22,7 @@ function createPaths(root, bundledRoot = root) {
     deployHistory: path.join(base, 'data', 'deploy-history.json'),
     deployBackups: path.join(base, 'data', 'deploy-backups'),
     deploySessions: path.join(base, 'data', 'deploy-sessions'),
+    jobs: path.join(base, 'data', 'jobs.json'),
     terminalCommands: path.join(base, 'data', 'terminal-commands.json'),
     backupSchedule: path.join(base, 'data', 'backup-schedule.json'),
     backups: path.join(base, 'data', 'backups'),

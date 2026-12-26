@@ -3,11 +3,125 @@
   let pollTimer = null;
   let lastStorageAt = 0;
 
+  const JOB_STATUS_LABELS = {
+    queued: { text: 'Đang chờ', cls: 'status--queued' },
+    running: { text: 'Đang chạy', cls: 'status--running' },
+    completed: { text: 'Hoàn tất', cls: 'status--installed' },
+    failed: { text: 'Thất bại', cls: 'status--danger' },
+    cancelled: { text: 'Đã hủy', cls: 'status--stopped' },
+    interrupted: { text: 'Gián đoạn', cls: 'status--warning' }
+  };
+
+  const JOB_TYPE_LABELS = {
+    backup: 'Sao lưu',
+    backup_test: 'Thử phục hồi',
+    deploy: 'Deploy',
+    deploy_sync_db: 'Đồng bộ DB',
+    deploy_rollback: 'Rollback file'
+  };
+
   function setBar(el, percent) {
     if (!el) return;
     const pct = Math.max(0, Math.min(100, Number(percent || 0)));
     el.style.inlineSize = `${pct}%`;
     el.className = 'meter__fill ' + (pct >= 85 ? 'meter__fill--danger' : pct >= 65 ? 'meter__fill--warning' : 'meter__fill--success');
+  }
+
+  function renderJobs(items = []) {
+    const list = document.querySelector('#dash-jobs-list');
+    const countEl = document.querySelector('#dash-jobs-count');
+    if (!list) return;
+    const jobs = Array.isArray(items) ? items : [];
+    if (countEl) countEl.textContent = String(jobs.length);
+    if (!jobs.length) {
+      const li = mystack.makeEl('li', 'activity-item');
+      li.append(mystack.makeEl('span', 'activity-item__meta', 'Chưa có tác vụ nền nào.'));
+      list.replaceChildren(li);
+      return;
+    }
+
+    list.replaceChildren(...jobs.slice(0, 20).map(job => {
+      const li = mystack.makeEl('li', 'job-row');
+      const top = mystack.makeEl('div', 'job-row__top');
+      const info = mystack.makeEl('div', 'job-row__info');
+      const stInfo = JOB_STATUS_LABELS[job.status] || { text: job.status, cls: '' };
+      info.append(
+        mystack.makeEl('span', 'tag-badge tag-badge--accent', JOB_TYPE_LABELS[job.type] || job.type),
+        mystack.makeEl('strong', 'job-row__title', job.label || job.project || job.id),
+        mystack.makeEl('span', `status ${stInfo.cls}`, stInfo.text)
+      );
+      if (job.project) {
+        info.append(mystack.makeEl('span', 'job-row__meta', job.project));
+      }
+
+      const actions = mystack.makeEl('div', 'job-row__actions');
+      actions.append(mystack.button('Nhật ký', async () => {
+        const logs = await mystack.invokeData(() => window.api.jobsLogs(job.id));
+        if (!logs) return;
+        mystack.modal.openDetailReport({
+          title: `Nhật ký tác vụ: ${job.label || job.id}`,
+          rows: [
+            { label: 'Mã tác vụ', value: job.id },
+            { label: 'Loại', value: JOB_TYPE_LABELS[job.type] || job.type },
+            { label: 'Dự án', value: job.project || '—' },
+            { label: 'Trạng thái', value: stInfo.text },
+            { label: 'Bắt đầu', value: job.startedAt ? mystack.timeAgo(job.startedAt) : '—' }
+          ],
+          logText: logs.length ? logs.join('\n') : 'Chưa có dòng nhật ký.'
+        });
+      }, false, 'quiet'));
+
+      if (job.status === 'queued' || (job.status === 'running' && job.cancellable)) {
+        actions.append(mystack.button('Hủy', async () => {
+          await mystack.request(() => window.api.jobsCancel(job.id), 'Đã gửi yêu cầu hủy tác vụ.');
+          refreshJobs();
+        }, false, 'danger'));
+      }
+
+      if ((job.status === 'interrupted' || job.status === 'failed') && job.requiresConfirmToRetry) {
+        actions.append(mystack.button('Chạy lại', () => {
+          mystack.modal.confirmAction({
+            title: 'Xác nhận mở lại phiên Deploy',
+            description: `Tác vụ "${job.label || job.project}" trước đó đã bị ${job.status === 'interrupted' ? 'gián đoạn' : 'lỗi'}. Ứng dụng không tự ghi tiếp lên host. Bạn muốn mở màn hình Deploy để kiểm tra và xác nhận lại trước khi chạy?`,
+            confirmLabel: 'Mở Deploy để kiểm tra',
+            onConfirm: () => {
+              if (job.project) mystack.modules.deploy?.openForSite(job.project);
+              else mystack.showView('deploy');
+            }
+          });
+        }, false, 'compact'));
+      }
+
+      top.append(info, actions);
+      li.append(top);
+
+      if (job.status === 'running' || job.status === 'queued') {
+        const prog = mystack.makeEl('div', 'job-row__progress');
+        const bar = mystack.makeEl('progress', 'job-row__bar');
+        bar.max = 100;
+        bar.value = Number(job.progress?.percent || 0);
+        const pct = mystack.makeEl('span', 'job-row__pct', `${Number(job.progress?.percent || 0)}%`);
+        prog.append(bar, pct);
+        li.append(prog);
+        if (job.progress?.message) {
+          li.append(mystack.makeEl('span', 'job-row__meta', job.progress.message));
+        }
+      } else {
+        const metaLine = `${job.progress?.message || ''}${job.finishedAt ? ' · ' + mystack.timeAgo(job.finishedAt) : ''}`.trim();
+        if (metaLine) li.append(mystack.makeEl('span', 'job-row__meta', metaLine));
+      }
+
+      if (job.error) {
+        li.append(mystack.makeEl('p', 'job-row__error', job.error));
+      }
+
+      return li;
+    }));
+  }
+
+  async function refreshJobs() {
+    const res = await window.api.jobsList?.().catch(() => null);
+    if (res?.ok) renderJobs(res.data);
   }
 
   function renderServiceStrip(data) {
@@ -174,7 +288,7 @@
     document.querySelector('#dash-php-default').textContent = (data.settings.phpRuntime || 'php').toUpperCase();
     const dbCount = mystack.state.databases.length;
     document.querySelector('#dash-counts-val').textContent = `${(data.sites || []).length} dự án${dbCount ? ' · ' + dbCount + ' DB' : ''}`;
-    await Promise.all([refreshMetrics(forceStorage), renderAlerts(data), renderActivity()]);
+    await Promise.all([refreshMetrics(forceStorage), renderAlerts(data), renderActivity(), refreshJobs()]);
   }
 
   function startPolling() {
@@ -198,6 +312,11 @@
     document.querySelector('#dash-create-project')?.addEventListener('click', () => mystack.modules.scaffold?.open());
     document.querySelector('#dash-view-all-sites')?.addEventListener('click', () => mystack.showView('sites'));
     document.querySelector('#dash-ask-ai')?.addEventListener('click', () => mystack.askAi('/check'));
+    document.querySelector('#dash-jobs-refresh')?.addEventListener('click', refreshJobs);
+    document.querySelector('#dash-jobs-clear')?.addEventListener('click', async () => {
+      const res = await mystack.invokeData(() => window.api.jobsClear());
+      if (res) renderJobs(res);
+    });
     document.querySelector('#dash-clear-activity')?.addEventListener('click', async () => {
       await mystack.request(() => window.api.activityClear(), 'Đã xóa lịch sử hoạt động.');
       renderActivity();
@@ -214,7 +333,12 @@
         }
       });
     });
+    window.api.onJobsUpdate?.(items => {
+      if (mystack.state.activeView === 'dashboard') {
+        renderJobs(items);
+      }
+    });
   }
 
-  mystack.modules.dashboard = { init, refresh, startPolling, stopPolling, renderServiceStrip, renderRecentProjects };
+  mystack.modules.dashboard = { init, refresh, refreshJobs, renderJobs, startPolling, stopPolling, renderServiceStrip, renderRecentProjects };
 })();

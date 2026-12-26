@@ -313,6 +313,20 @@
         </section>
       </div>
 
+      <section class="panel" id="dash-jobs-panel" aria-labelledby="dash-jobs-title">
+        <header class="panel__header">
+          <div class="panel__heading">
+            <h2 class="panel__title" id="dash-jobs-title">Tác vụ nền</h2>
+            <span class="panel__count" id="dash-jobs-count">0</span>
+          </div>
+          <div class="panel__controls filter-strip">
+            <button class="button button--quiet button--compact" type="button" id="dash-jobs-refresh">↻ Làm mới</button>
+            <button class="button button--quiet button--compact" type="button" id="dash-jobs-clear">Xóa đã xong</button>
+          </div>
+        </header>
+        <ul class="activity-list" id="dash-jobs-list"></ul>
+      </section>
+
       <section class="panel" aria-labelledby="dash-activity-title">
         <header class="panel__header">
           <div class="panel__heading">
@@ -893,14 +907,24 @@
       <section class="panel">
         <header class="panel__header">
           <div class="panel__heading">
-            <h2 class="panel__title">Cấu hình lịch &amp; giữ lại</h2>
+            <h2 class="panel__title">Lịch sao lưu tự động theo dự án</h2>
+            <span class="panel__count" id="backup-sched-count">0</span>
           </div>
         </header>
         <div class="panel-body">
+          <p class="notice notice--error" id="backup-sched-legacy-notice" role="status" hidden></p>
           <div class="deploy-grid-4">
-            <label class="check-item" for="backup-sched-enabled">
-              <input class="check-item__input" id="backup-sched-enabled" type="checkbox">
-              <span class="check-item__label">Bật nhắc lịch tự động</span>
+            <label class="form-field" for="backup-sched-project">
+              <span class="form-field__label">Dự án</span>
+              <select class="field" id="backup-sched-project"></select>
+            </label>
+            <label class="form-field" for="backup-sched-type">
+              <span class="form-field__label">Loại sao lưu</span>
+              <select class="field" id="backup-sched-type">
+                <option class="field__option" value="full">Source + Database</option>
+                <option class="field__option" value="source">Chỉ mã nguồn</option>
+                <option class="field__option" value="database">Chỉ database</option>
+              </select>
             </label>
             <label class="form-field" for="backup-sched-hours">
               <span class="form-field__label">Chu kỳ (giờ)</span>
@@ -910,10 +934,28 @@
               <span class="form-field__label">Số bản giữ lại / dự án</span>
               <input class="field" id="backup-sched-retention" type="number" min="1" max="100" value="10">
             </label>
-            <div class="form-field">
-              <span class="form-field__label">Lưu lịch</span>
-              <button class="button" id="backup-sched-save" type="button">Lưu cấu hình</button>
-            </div>
+          </div>
+          <div class="filter-strip">
+            <label class="check-item" for="backup-sched-enabled">
+              <input class="check-item__input" id="backup-sched-enabled" type="checkbox" checked>
+              <span class="check-item__label">Bật tự động chạy lịch này</span>
+            </label>
+            <button class="button button--primary" id="backup-sched-save" type="button">Lưu lịch dự án</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead class="data-table__head">
+                <tr class="data-table__row">
+                  <th class="data-table__column" scope="col">Dự án</th>
+                  <th class="data-table__column" scope="col">Cấu hình</th>
+                  <th class="data-table__column" scope="col">Thành công gần nhất</th>
+                  <th class="data-table__column" scope="col">Lần chạy tới</th>
+                  <th class="data-table__column" scope="col">Lỗi gần nhất</th>
+                  <th class="data-table__column data-table__column--actions" scope="col">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody class="data-table__body" id="backup-sched-list"></tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -1472,7 +1514,8 @@
         </div>
         <div class="page-header__actions">
           <button class="button" id="deploy-precheck-btn" type="button">Kiểm tra trước Deploy</button>
-          <button class="button" id="deploy-compare-btn" type="button">So sánh Local/Remote</button>
+          <button class="button" id="deploy-compare-btn" type="button">So sánh Manifest</button>
+          <button class="button" id="deploy-compare-live-btn" type="button">Kiểm tra trên Host</button>
           <button class="button" id="deploy-preview-btn" type="button">Xem trước</button>
           <button class="button" id="deploy-test-btn" type="button">Test FTP</button>
           <button class="button" id="deploy-sync-db-btn" type="button">Đồng bộ DB</button>
@@ -1542,6 +1585,10 @@
                 <input class="check-item__input" id="deploy-auto-env" type="checkbox" checked>
                 <span class="check-item__label">Tự sửa .env</span>
               </label>
+              <label class="check-item" for="deploy-backup-before-overwrite">
+                <input class="check-item__input" id="deploy-backup-before-overwrite" type="checkbox">
+                <span class="check-item__label">Sao lưu bản gốc trên host (để Rollback)</span>
+              </label>
             </div>
 
             <details class="scaffold-advanced">
@@ -1599,6 +1646,28 @@
             </details>
 
             <div class="check-list" id="deploy-precheck-box" hidden></div>
+            <div class="panel" id="deploy-manifest-box" hidden>
+              <header class="panel__header">
+                <div class="panel__heading">
+                  <h3 class="panel__title">So sánh với Manifest lần trước (Local)</h3>
+                </div>
+              </header>
+              <div class="panel-body">
+                <div class="exec-log" id="deploy-manifest-log"></div>
+              </div>
+            </div>
+            <div class="panel" id="deploy-live-box" hidden>
+              <header class="panel__header">
+                <div class="panel__heading">
+                  <h3 class="panel__title">Kiểm tra trực tiếp trên Hosting</h3>
+                  <span class="tag-badge tag-badge--accent" id="deploy-live-target-badge">—</span>
+                </div>
+              </header>
+              <div class="panel-body">
+                <div class="deploy-compare-grid" id="deploy-live-summary"></div>
+                <div class="exec-log" id="deploy-live-log"></div>
+              </div>
+            </div>
             <div class="exec-log" id="deploy-preview-box" hidden></div>
           </div>
         </section>
@@ -1758,11 +1827,13 @@
               <span class="status status--running" id="deploy-result-badge">Thành công</span>
             </div>
             <div class="panel__controls filter-strip">
+              <button class="button button--compact" id="deploy-rollback-result-btn" type="button" hidden>Xem trước khôi phục</button>
               <button class="button button--compact" id="deploy-verify-url-btn" type="button">Kiểm tra website</button>
               <button class="button button--primary button--compact" id="deploy-open-demo" type="button" hidden>Mở trang Demo ↗</button>
             </div>
           </header>
           <div class="multilang-panel-body">
+            <div class="step-timeline" id="deploy-steps-list"></div>
             <div class="exec-log" id="deploy-result-log"></div>
           </div>
         </section>
@@ -1772,7 +1843,10 @@
             <div class="panel__heading">
               <h2 class="panel__title" id="deploy-history-title">Lịch sử Deploy</h2>
             </div>
-            <button class="button button--quiet button--compact" id="deploy-history-refresh" type="button">↻ Tải lại</button>
+            <div class="panel__controls filter-strip">
+              <button class="button button--quiet button--compact" id="deploy-backups-clear" type="button">Dọn bản sao Deploy</button>
+              <button class="button button--quiet button--compact" id="deploy-history-refresh" type="button">↻ Tải lại</button>
+            </div>
           </header>
           <ul class="activity-list" id="deploy-history-list"></ul>
         </section>
@@ -2321,6 +2395,100 @@
       <div class="command-box__list" id="command-list"></div>
       <p class="command-box__empty" id="command-empty" role="status" hidden>Không tìm thấy lệnh phù hợp.</p>
     </div>
+  </dialog>
+
+  <dialog class="modal modal--wide" id="job-detail-dialog" aria-labelledby="job-detail-title">
+    <div class="modal__box">
+      <header class="modal__header">
+        <h2 class="modal__title" id="job-detail-title">Chi tiết</h2>
+        <button class="button button--quiet button--compact" id="job-detail-close" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <div class="panel-body">
+        <div class="check-list" id="job-detail-summary"></div>
+        <pre class="log-viewer job-log-viewer" id="job-detail-log"></pre>
+      </div>
+      <footer class="modal__actions">
+        <button class="button button--primary" id="job-detail-ok" type="button">Đóng</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog class="modal modal--wide" id="deploy-confirm-dialog" aria-labelledby="deploy-confirm-title">
+    <form class="modal__box" id="deploy-confirm-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="deploy-confirm-title">Xác nhận triển khai lên Hosting</h2>
+        <button class="button button--quiet button--compact" id="deploy-confirm-close" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <div class="panel-body">
+        <div class="check-list" id="deploy-confirm-meta"></div>
+        <p class="notice" id="deploy-confirm-db-note">Lưu ý: Hệ thống sẽ sao lưu bản gốc trên host trước khi ghi đè. Rollback chỉ áp dụng cho file, KHÔNG hoàn tác cơ sở dữ liệu (DB).</p>
+        <div class="deploy-compare-grid" id="deploy-confirm-lists"></div>
+      </div>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="deploy-confirm-cancel" type="button">Hủy</button>
+        <button class="button button--primary" id="deploy-confirm-submit" type="submit">Xác nhận Deploy</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal modal--wide" id="deploy-rollback-dialog" aria-labelledby="deploy-rollback-title">
+    <form class="modal__box" id="deploy-rollback-form">
+      <header class="modal__header">
+        <h2 class="modal__title" id="deploy-rollback-title">Xem trước khôi phục file deploy</h2>
+        <button class="button button--quiet button--compact" id="deploy-rollback-close" type="button" aria-label="Đóng">✕</button>
+      </header>
+      <div class="panel-body">
+        <p class="notice notice--error" id="deploy-rollback-db-warning">Khôi phục chỉ áp dụng cho tệp tin trên host, KHÔNG hoàn tác cơ sở dữ liệu (DB).</p>
+        <div class="check-list" id="deploy-rollback-meta"></div>
+        <div class="check-list" id="deploy-rollback-blockers" hidden></div>
+        <div class="panel" id="deploy-rollback-drift-panel" hidden>
+          <header class="panel__header">
+            <div class="panel__heading">
+              <h3 class="panel__title">Cảnh báo file đã thay đổi sau deploy</h3>
+            </div>
+          </header>
+          <div class="panel-body">
+            <ul class="activity-list" id="deploy-rollback-drift-list"></ul>
+            <label class="check-item" for="deploy-rollback-allow-drift">
+              <input class="check-item__input" id="deploy-rollback-allow-drift" type="checkbox">
+              <span class="check-item__label">Tôi xác nhận vẫn ghi đè các file đã thay đổi trên host</span>
+            </label>
+          </div>
+        </div>
+        <div class="deploy-compare-grid">
+          <div class="panel">
+            <header class="panel__header">
+              <div class="panel__heading">
+                <h3 class="panel__title">File sẽ khôi phục về bản cũ</h3>
+                <span class="panel__count" id="deploy-rollback-restore-count">0</span>
+              </div>
+            </header>
+            <div class="panel-body">
+              <pre class="exec-log" id="deploy-rollback-restore-list"></pre>
+            </div>
+          </div>
+          <div class="panel">
+            <header class="panel__header">
+              <div class="panel__heading">
+                <h3 class="panel__title">File mới được tạo trong phiên</h3>
+                <span class="panel__count" id="deploy-rollback-new-count">0</span>
+              </div>
+            </header>
+            <div class="panel-body">
+              <pre class="exec-log" id="deploy-rollback-new-list"></pre>
+              <label class="check-item" for="deploy-rollback-delete-new">
+                <input class="check-item__input" id="deploy-rollback-delete-new" type="checkbox">
+                <span class="check-item__label">Xác nhận xóa luôn các file mới liệt kê ở trên</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <footer class="modal__actions">
+        <button class="button button--quiet" id="deploy-rollback-cancel" type="button">Hủy</button>
+        <button class="button button--danger" id="deploy-rollback-submit" type="submit">Xác nhận khôi phục file</button>
+      </footer>
+    </form>
   </dialog>
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>

@@ -311,6 +311,78 @@ class FtpClient {
     };
   }
 
+  async downloadBuffer(remoteFilePath) {
+    const posixPath = path.posix.normalize('/' + String(remoteFilePath).replace(/\\/g, '/'));
+    const dir = path.posix.dirname(posixPath);
+    const base = path.posix.basename(posixPath);
+    try {
+      await this.command(`CWD ${dir}`);
+    } catch (err) {
+      if (/^550\b/.test(String(err.message || ''))) {
+        err.notFound = true;
+      }
+      throw err;
+    }
+
+    const dataSock = await this.openDataSocket();
+    const retrPromise = this.command(`RETR ${base}`);
+    const chunks = [];
+    const dataDone = new Promise((resolve, reject) => {
+      dataSock.on('data', chunk => chunks.push(chunk));
+      dataSock.once('error', reject);
+      dataSock.once('end', resolve);
+      dataSock.once('close', resolve);
+    });
+    let preReply;
+    try {
+      preReply = await retrPromise;
+    } catch (err) {
+      dataSock.destroy();
+      if (/^550\b/.test(String(err.message || ''))) {
+        err.notFound = true;
+      }
+      throw err;
+    }
+    if (preReply.code !== 150 && preReply.code !== 125) {
+      dataSock.destroy();
+      throw new Error(preReply.message);
+    }
+    const doneReply = this.readReply();
+    await dataDone;
+    await doneReply;
+    return Buffer.concat(chunks);
+  }
+
+  async downloadFile(remoteFilePath, localDestPath) {
+    const buffer = await this.downloadBuffer(remoteFilePath);
+    fs.mkdirSync(path.dirname(localDestPath), { recursive: true });
+    fs.writeFileSync(localDestPath, buffer);
+    return { path: localDestPath, size: buffer.length };
+  }
+
+  async fileExists(remoteFilePath) {
+    const posixPath = path.posix.normalize('/' + String(remoteFilePath).replace(/\\/g, '/'));
+    try {
+      const res = await this.command(`SIZE ${posixPath}`);
+      const match = res.message.match(/^213\s+(\d+)/m);
+      return { exists: true, size: match ? Number(match[1]) : 0 };
+    } catch (err) {
+      const msg = String(err.message || '');
+      if (/^550\b/.test(msg)) {
+        return { exists: false, size: 0 };
+      }
+      const dir = path.posix.dirname(posixPath);
+      const base = path.posix.basename(posixPath);
+      try {
+        const listing = await this.listDir(dir);
+        const found = listing.entries.find(e => !e.isDirectory && e.name === base);
+        return found ? { exists: true, size: found.size } : { exists: false, size: 0 };
+      } catch {
+        return { exists: false, size: 0 };
+      }
+    }
+  }
+
   async deleteDir(remoteDir) {
     const posixPath = path.posix.normalize('/' + String(remoteDir).replace(/\\/g, '/')).replace(/\/+$/, '') || '/';
     await this.command(`RMD ${posixPath}`);

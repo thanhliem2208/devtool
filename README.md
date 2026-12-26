@@ -39,6 +39,12 @@
 - Tích hợp sẵn **phpMyAdmin**, **Mailpit** (bắt email local), **Composer**, **Node.js** và **Terminal** mở đúng phiên bản PHP của từng site.
 - Kiểm tra sức khỏe hệ thống (**Health Check**), xuất/nhập cấu hình (**Profile**) để đồng bộ giữa các máy.
 
+### 5. Tác vụ nền, Sao lưu tự động & Deploy / Rollback an toàn
+- **Hàng đợi tác vụ nền (`core/jobs.js`)**: Xếp hàng tuần tự backup và deploy, tránh trùng lặp lịch, hiển thị tiến độ và cho hủy an toàn trên Dashboard. Khi mở lại ứng dụng sau sự cố, phiên dở dang được đánh dấu `Gián đoạn` và không tự ghi tiếp lên host. Nhật ký tự động che mật khẩu/token.
+- **Lịch sao lưu theo dự án (`core/backup-scheduler.js`)**: Lập lịch riêng cho từng dự án kèm phạm vi (`full`, `source`, `database`), chu kỳ và số bản giữ lại (`retention`). Chỉ dọn bản cũ sau khi bản mới đạt kiểm tra SHA-256. Hỗ trợ **Thử phục hồi** vào thư mục và DB tạm an toàn.
+- **Deploy & Rollback file an toàn (`core/deploy.js`)**: Tách biệt so sánh Manifest và kiểm tra trực tiếp trên host. Tự tải bản gốc về `data/deploy-backups/<deployId>/` kèm `backup-meta.json` trước khi ghi đè (cả chế độ từng file và ZIP). Khi khôi phục, kiểm tra host, thư mục đích, SHA-256, cảnh báo thay đổi sau deploy và tách riêng xác nhận xóa file mới. **Lưu ý:** Rollback chỉ áp dụng cho file, không hoàn tác DB.
+- Xem thêm hướng dẫn xử lý sự cố tại [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
 ---
 
 ## 🚀 Cài đặt & Chạy từ mã nguồn

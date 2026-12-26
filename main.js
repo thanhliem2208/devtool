@@ -39,6 +39,8 @@ const { cleanupOrphans, rememberProcesses } = require('./core/ports');
 const { registerExtraIpc } = require('./core/ipc-extra');
 const activityMod = require('./core/activity');
 const terminalHub = require('./core/terminal-hub');
+const { createJobQueue } = require('./core/jobs');
+const { createBackupScheduler } = require('./core/backup-scheduler');
 
 let installerMod, scaffoldMod, profileMod, terminalMod, multilangMod, assistantMod, assistantToolsMod, deployMod;
 const getInstaller = () => (installerMod ??= require('./core/installer'));
@@ -54,7 +56,7 @@ const root = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirna
 const paths = createPaths(root, __dirname);
 const hostsPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts');
 const pageUrl = pathToFileURL(path.join(__dirname, 'ui', 'index.html')).href;
-let settings, registry, services, manager, windowInstance, tray, timer, processTimer;
+let settings, registry, services, manager, windowInstance, tray, timer, processTimer, jobQueue, backupScheduler;
 let quitting = false;
 let quitReady = false;
 let busy = false;
@@ -66,6 +68,7 @@ let mysqlVersionsCache = null;
 let mysqlVersionsCacheAt = 0;
 let activeAssistantAbort = null;
 let vipCache = null;
+let activeDeployJobId = '';
 
 function state() {
   let siteData = [], hosts = [], siteError = '', hostsError = '', apacheNeedsRestart = false;
@@ -92,6 +95,7 @@ function state() {
   })), registryErrors: registry.errors };
 }
 function send(channel, data) { if (windowInstance && !windowInstance.isDestroyed()) windowInstance.webContents.send(channel, data); }
+function sendJobsUpdate() { if (jobQueue) send('jobs-update', jobQueue.list(50)); }
 async function exclusive(action) {
   if (busy || quitting) throw new Error('Đang xử lý thao tác trước. Vui lòng đợi.');
   busy = true; send('status', state());
@@ -807,7 +811,26 @@ function registerIpc() {
       options: isRecord(req.options) ? req.options : {}
     });
   }));
+  ipcMain.handle('jobs:list', respond(() => (jobQueue ? jobQueue.list(50) : [])));
+  ipcMain.handle('jobs:logs', respond(value => {
+    const id = typeof value === 'string' ? value : value?.id;
+    return jobQueue ? jobQueue.getLogs(id) : [];
+  }));
+  ipcMain.handle('jobs:cancel', respond(value => {
+    const id = typeof value === 'string' ? value : value?.id;
+    if (!jobQueue) throw new Error('Hàng đợi tác vụ chưa sẵn sàng.');
+    return jobQueue.cancel(id);
+  }));
+  ipcMain.handle('jobs:clear', respond(() => (jobQueue ? jobQueue.clearFinished() : [])));
   ipcMain.handle('deploy:abort', respond(() => {
+    if (activeDeployJobId && jobQueue) {
+      try {
+        jobQueue.cancel(activeDeployJobId);
+        return { aborted: true, jobId: activeDeployJobId };
+      } catch (err) {
+        return { aborted: false, error: err.message };
+      }
+    }
     if (deployAbortController) {
       deployAbortController.abort();
       return { aborted: true };
@@ -853,102 +876,192 @@ function registerIpc() {
     const req = isRecord(value) ? value : {};
     return getDeploy().deleteRemoteEntry(isRecord(req.ftpConfig) ? req.ftpConfig : {}, req.remotePath || '', Boolean(req.isDirectory));
   }));
-  ipcMain.handle('deploy:run', respond(value => exclusive(async () => {
+  ipcMain.handle('deploy:run', respond(async value => {
     requireVip();
     const req = isRecord(value) ? value : {};
     if (!req.projectDir) throw new Error('Vui lòng chọn dự án cần đẩy lên host.');
     const opts = isRecord(req.options) ? req.options : {};
-    let clientExe = '';
-    try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
-    deployAbortController = new AbortController();
-    try {
-      const res = await getDeploy().deployProject({
-        projectDir: path.resolve(req.projectDir),
-        ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
-        dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
-        options: opts,
-        databaseApi: opts.exportDb && opts.localDbName ? databaseApi() : null,
-        backupsDir: paths.backups,
-        manifestsDir: path.join(paths.data, 'deploy-manifests'),
-        profileId: typeof req.profileId === 'string' ? req.profileId : '',
-        clientExe,
-        signal: deployAbortController.signal,
-        onProgress: progress => send('deploy-progress', progress)
-      });
-      getDeploy().appendDeployHistory(paths.deployHistory, {
-        project: path.basename(req.projectDir),
-        projectDir: req.projectDir,
+    const projectDir = path.resolve(req.projectDir);
+    const projectName = path.basename(projectDir);
+    const ftpConfig = isRecord(req.ftpConfig) ? req.ftpConfig : {};
+    const dbConfig = isRecord(req.dbConfig) ? req.dbConfig : {};
+    const queued = jobQueue.enqueue({
+      type: 'deploy',
+      project: projectName,
+      label: `Deploy ${projectName} → ${ftpConfig.host || ftpConfig.name || 'host'}`,
+      dedupeKey: `deploy:${projectName}:${ftpConfig.host || ''}:${ftpConfig.remotePath || ''}`,
+      cancellable: true,
+      meta: {
+        projectDir,
         profileId: req.profileId || '',
-        profileName: req.ftpConfig?.name || req.ftpConfig?.host || '',
-        environment: req.ftpConfig?.environment || 'demo',
-        mode: opts.quickMode || (opts.incremental ? 'changed' : 'full'),
-        uploadedFiles: Number(res.uploadedCount || res.uploaded?.length || 0),
-        failedFiles: res.failedFiles || [],
-        dbSynced: Boolean(opts.exportDb && opts.autoImportDb),
-        demoUrl: req.ftpConfig?.demoUrl || '',
-        durationMs: Number(res.durationMs || 0),
-        status: (res.failedFiles?.length || 0) > 0 ? 'partial' : 'ok'
-      });
-      activityMod.appendActivity(paths.activity, { category: 'deploy', action: 'Deploy Hosting', target: path.basename(req.projectDir), status: 'ok' });
-      try {
-        if (Notification.isSupported() && (!windowInstance || !windowInstance.isFocused())) {
-          new Notification({ title: 'MyStack Deploy hoàn tất', body: `Đã đẩy ${path.basename(req.projectDir)} lên host.` }).show();
+        host: ftpConfig.host || '',
+        remotePath: ftpConfig.remotePath || '/public_html',
+        environment: ftpConfig.environment || 'demo',
+        mode: opts.quickMode || (opts.incremental ? 'changed' : 'full')
+      },
+      runner: async ctx => {
+        activeDeployJobId = ctx.jobId;
+        deployAbortController = null;
+        let clientExe = '';
+        try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
+        try {
+          const res = await getDeploy().deployProject({
+            projectDir,
+            ftpConfig,
+            dbConfig,
+            options: opts,
+            databaseApi: opts.exportDb && opts.localDbName ? databaseApi() : null,
+            backupsDir: paths.backups,
+            deployBackupsDir: paths.deployBackups,
+            manifestsDir: path.join(paths.data, 'deploy-manifests'),
+            profileId: typeof req.profileId === 'string' ? req.profileId : '',
+            clientExe,
+            verifyUrlAfterDeploy: Boolean(req.verifyUrlAfterDeploy && ftpConfig.demoUrl),
+            signal: ctx.signal,
+            onProgress: progress => {
+              send('deploy-progress', progress);
+              ctx.setProgress(progress);
+            }
+          });
+          const status = (res.failedFiles?.length || 0) > 0 || (res.urlCheck && !res.urlCheck.ok) ? 'partial' : 'ok';
+          getDeploy().appendDeployHistory(paths.deployHistory, {
+            id: res.deployId,
+            project: projectName,
+            projectDir,
+            profileId: req.profileId || '',
+            profileName: ftpConfig.name || ftpConfig.host || '',
+            host: res.host || ftpConfig.host || '',
+            remoteBase: res.remoteBase || ftpConfig.remotePath || '',
+            environment: ftpConfig.environment || 'demo',
+            mode: opts.quickMode || (opts.incremental ? 'changed' : 'full'),
+            uploadedFiles: Number(res.uploadedCount || 0),
+            changedFiles: res.uploadedList || [],
+            failedFiles: res.failedFiles || [],
+            dbSynced: Boolean(opts.exportDb && opts.autoImportDb),
+            backupReady: Boolean(res.backupReady),
+            backupDir: res.backupDir || '',
+            overwrittenCount: Number(res.overwrittenCount || 0),
+            newCount: Number(res.newCount || 0),
+            steps: res.steps || [],
+            urlCheck: res.urlCheck || null,
+            demoUrl: ftpConfig.demoUrl || '',
+            durationMs: Number(res.durationMs || 0),
+            status,
+            detail: res.urlCheck && !res.urlCheck.ok ? 'Kiểm tra URL sau deploy thất bại.' : ''
+          });
+          activityMod.appendActivity(paths.activity, { category: 'deploy', action: 'Deploy Hosting', target: projectName, status: status === 'ok' ? 'ok' : 'warn' });
+          try {
+            if (Notification.isSupported() && (!windowInstance || !windowInstance.isFocused())) {
+              new Notification({ title: 'MyStack Deploy hoàn tất', body: `Đã đẩy ${projectName} lên host.` }).show();
+            }
+          } catch {}
+          return {
+            ...res,
+            exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
+          };
+        } catch (err) {
+          const report = err?.deployReport || null;
+          if (report) {
+            getDeploy().appendDeployHistory(paths.deployHistory, {
+              id: report.deployId,
+              project: projectName,
+              projectDir,
+              profileId: req.profileId || '',
+              profileName: ftpConfig.name || ftpConfig.host || '',
+              host: report.host || ftpConfig.host || '',
+              remoteBase: report.remoteBase || ftpConfig.remotePath || '',
+              environment: ftpConfig.environment || 'demo',
+              mode: opts.quickMode || (opts.incremental ? 'changed' : 'full'),
+              uploadedFiles: Number(report.uploadedCount || 0),
+              changedFiles: report.uploadedFiles || [],
+              failedFiles: report.failedFiles || [],
+              dbSynced: false,
+              backupReady: Boolean(report.backupReady),
+              backupDir: report.backupDir || '',
+              overwrittenCount: Number(report.overwrittenCount || 0),
+              newCount: Number(report.newCount || 0),
+              steps: report.steps || [],
+              demoUrl: ftpConfig.demoUrl || '',
+              durationMs: Number(report.durationMs || 0),
+              status: 'error',
+              detail: err.message
+            });
+          }
+          activityMod.appendActivity(paths.activity, { category: 'deploy', action: 'Deploy Hosting thất bại', target: projectName, status: 'error', detail: err.message });
+          throw err;
+        } finally {
+          activeDeployJobId = '';
         }
-      } catch {}
-      return {
-        ...res,
-        exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
-      };
-    } finally {
-      deployAbortController = null;
-    }
-  })));
-  ipcMain.handle('deploy:syncDb', respond(value => exclusive(async () => {
+      }
+    });
+    return queued.promise;
+  }));
+  ipcMain.handle('deploy:syncDb', respond(async value => {
     requireVip();
     const req = isRecord(value) ? value : {};
-    let clientExe = '';
-    try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
-    deployAbortController = new AbortController();
-    try {
-      const res = await getDeploy().syncDatabaseToHost({
-        projectDir: req.projectDir ? path.resolve(req.projectDir) : '',
-        ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
-        dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
-        options: isRecord(req.options) ? req.options : {},
-        databaseApi: databaseApi(),
-        backupsDir: paths.backups,
-        clientExe,
-        signal: deployAbortController.signal,
-        onProgress: progress => send('deploy-progress', progress)
-      });
-      getDeploy().appendDeployHistory(paths.deployHistory, {
-        project: path.basename(req.projectDir),
-        projectDir: req.projectDir,
-        profileId: req.profileId || '',
-        profileName: req.ftpConfig?.name || req.ftpConfig?.host || '',
-        environment: req.ftpConfig?.environment || 'demo',
-        mode: opts.quickMode || (opts.incremental ? 'changed' : 'full'),
-        uploadedFiles: Number(res.uploadedCount || res.uploaded?.length || 0),
-        failedFiles: res.failedFiles || [],
-        dbSynced: Boolean(opts.exportDb && opts.autoImportDb),
-        demoUrl: req.ftpConfig?.demoUrl || '',
-        durationMs: Number(res.durationMs || 0),
-        status: (res.failedFiles?.length || 0) > 0 ? 'partial' : 'ok'
-      });
-      activityMod.appendActivity(paths.activity, { category: 'deploy', action: 'Deploy Hosting', target: path.basename(req.projectDir), status: 'ok' });
-      try {
-        if (Notification.isSupported() && (!windowInstance || !windowInstance.isFocused())) {
-          new Notification({ title: 'MyStack Deploy hoàn tất', body: `Đã đẩy ${path.basename(req.projectDir)} lên host.` }).show();
+    const opts = isRecord(req.options) ? req.options : {};
+    const ftpConfig = isRecord(req.ftpConfig) ? req.ftpConfig : {};
+    const dbConfig = isRecord(req.dbConfig) ? req.dbConfig : {};
+    const projectDir = req.projectDir ? path.resolve(req.projectDir) : '';
+    const projectName = projectDir ? path.basename(projectDir) : (opts.localDbName || 'database');
+    const queued = jobQueue.enqueue({
+      type: 'deploy_sync_db',
+      project: projectName,
+      label: `Đồng bộ DB: ${opts.localDbName || projectName}`,
+      dedupeKey: `deploy-db:${ftpConfig.host || ''}:${dbConfig.name || ''}`,
+      cancellable: true,
+      meta: {
+        projectDir,
+        host: ftpConfig.host || '',
+        environment: ftpConfig.environment || 'demo'
+      },
+      runner: async ctx => {
+        activeDeployJobId = ctx.jobId;
+        let clientExe = '';
+        try { clientExe = getMultilang().resolveClientExecutable(paths, settings); } catch {}
+        try {
+          const res = await getDeploy().syncDatabaseToHost({
+            projectDir,
+            ftpConfig,
+            dbConfig,
+            options: opts,
+            databaseApi: databaseApi(),
+            backupsDir: paths.backups,
+            clientExe,
+            signal: ctx.signal,
+            onProgress: progress => {
+              send('deploy-progress', progress);
+              ctx.setProgress(progress);
+            }
+          });
+          getDeploy().appendDeployHistory(paths.deployHistory, {
+            project: projectName,
+            projectDir,
+            profileId: req.profileId || '',
+            profileName: ftpConfig.name || ftpConfig.host || '',
+            host: ftpConfig.host || '',
+            remoteBase: ftpConfig.remotePath || '',
+            environment: ftpConfig.environment || 'demo',
+            mode: 'database',
+            uploadedFiles: 0,
+            failedFiles: [],
+            dbSynced: true,
+            demoUrl: ftpConfig.demoUrl || '',
+            durationMs: Number(res.durationMs || 0),
+            status: 'ok'
+          });
+          activityMod.appendActivity(paths.activity, { category: 'deploy', action: 'Đồng bộ DB lên Host', target: projectName, status: 'ok' });
+          return {
+            ...res,
+            exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
+          };
+        } finally {
+          activeDeployJobId = '';
         }
-      } catch {}
-      return {
-        ...res,
-        exportedSqlFile: res.exportedSqlFile ? path.relative(root, res.exportedSqlFile) : ''
-      };
-    } finally {
-      deployAbortController = null;
-    }
-  })));
+      }
+    });
+    return queued.promise;
+  }));
   ipcMain.handle('app:checkUpdate', respond(async () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
     const currentVersion = String(pkg.version || '0.0.0');
@@ -996,7 +1109,9 @@ function registerIpc() {
     getConfigPathMap,
     getDeploy,
     requireVip,
-    saveSettings
+    saveSettings,
+    jobQueue,
+    backupScheduler
   });
 }
 function syncLoginItem(enabled) {
@@ -1017,7 +1132,7 @@ function createWindow(showNow = false) {
   windowInstance.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   windowInstance.webContents.on('will-navigate', event => event.preventDefault());
   windowInstance.on('close', event => {
-    if (busy) { event.preventDefault(); send('notice', 'Đợi thao tác hiện tại hoàn tất trước khi đóng cửa sổ.'); }
+    if (busy || jobQueue?.hasRunning()) { event.preventDefault(); send('notice', 'Đợi tác vụ hiện tại hoàn tất hoặc hủy an toàn trước khi đóng cửa sổ.'); }
   });
   windowInstance.on('closed', () => { windowInstance = null; });
   windowInstance.once('ready-to-show', () => { if (showNow || !settings.startMinimized || !tray) showWindow(); });
@@ -1059,6 +1174,18 @@ else {
         }
       }
     });
+    jobQueue = createJobQueue({
+      file: paths.jobs,
+      onChange: () => sendJobsUpdate()
+    });
+    backupScheduler = createBackupScheduler({
+      paths,
+      loadSites: () => sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime),
+      getDbApi: () => { try { return databaseApi(); } catch { return null; } },
+      jobQueue,
+      onUpdate: doc => send('backup-schedule-update', doc),
+      onActivity: entry => { try { activityMod.appendActivity(paths.activity, entry); } catch {} }
+    });
     registerIpc(); createTray();
     if (!settings.startMinimized || !tray) createWindow();
     timer = setInterval(() => {
@@ -1083,13 +1210,14 @@ else {
       startupNotice = errors.length ? 'Tự chạy dịch vụ: ' + errors.join('\n') : '';
       if (startupNotice || !vc.ok) showWindow();
     });
+    backupScheduler.start();
   }).catch(error => { dialog.showErrorBox('MyStack', error.message); quitReady = true; app.quit(); });
   app.on('before-quit', event => {
     if (quitReady) return;
     if (quitting) return;
     event.preventDefault();
-    if (busy) { showWindow(); send('notice', 'Đợi thao tác hiện tại hoàn tất trước khi thoát.'); return; }
-    quitting = true; clearInterval(timer); clearInterval(processTimer); terminalHub.closeAllSessions();
+    if (busy || jobQueue?.hasRunning()) { showWindow(); send('notice', 'Đợi tác vụ hiện tại hoàn tất hoặc hủy an toàn trước khi thoát.'); return; }
+    quitting = true; clearInterval(timer); clearInterval(processTimer); backupScheduler?.stop(); terminalHub.closeAllSessions();
     Promise.resolve(manager?.stopAll()).then(async () => { await tracking; await cleanupOrphans(paths.processes, paths.bin); quitReady = true; tray?.destroy(); app.quit(); }).catch(error => { quitting = false; dialog.showErrorBox('Không thể dừng dịch vụ', error.message); showWindow(); });
   });
   app.on('window-all-closed', () => { if (!tray || !settings.closeToTray) app.quit(); });

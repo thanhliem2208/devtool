@@ -31,7 +31,9 @@ function registerExtraIpc(ctx) {
     getConfigPathMap,
     getDeploy,
     requireVip,
-    saveSettings
+    saveSettings,
+    jobQueue,
+    backupScheduler
   } = ctx;
 
   const logActivity = entry => {
@@ -355,27 +357,82 @@ function registerExtraIpc(ctx) {
 
   ipcMain.handle('backup:list', respond(() => backupMod.listBackups(paths)));
 
-  ipcMain.handle('backup:create', respond(value => exclusive(async () => {
+  ipcMain.handle('backup:create', respond(async value => {
     const req = isRecord(value) ? value : {};
     const site = findSite(req.name);
-    let dbApi = null;
-    if (req.type !== 'source' && site.dbName) {
-      try { dbApi = databaseApi(); } catch {}
-    }
-    const entry = await backupMod.createBackup({
-      paths,
-      site,
-      dbApi,
-      type: req.type || 'full',
-      note: req.note || '',
-      retention: settings.backupRetention || 10,
-      onProgress: p => send('backup-progress', p)
+    const queued = jobQueue.enqueue({
+      type: 'backup',
+      project: site.name,
+      label: `Sao lưu ${site.name} (${req.type || 'full'})`,
+      dedupeKey: `manual-backup:${site.name}`,
+      cancellable: true,
+      meta: {
+        backupType: req.type || 'full',
+        note: req.note || '',
+        retention: settings.backupRetention || 10
+      },
+      runner: async ctx => {
+        let dbApi = null;
+        if (req.type !== 'source' && site.dbName) {
+          try { dbApi = databaseApi(); } catch {}
+        }
+        const entry = await backupMod.createBackup({
+          paths,
+          site,
+          dbApi,
+          type: req.type || 'full',
+          note: req.note || '',
+          retention: req.retention || settings.backupRetention || 10,
+          signal: ctx.signal,
+          onProgress: p => {
+            send('backup-progress', p);
+            ctx.setProgress({ percent: p.percent, stage: p.stage, message: p.label });
+          }
+        });
+        logActivity({ category: 'backup', action: `Tạo backup (${entry.type})`, target: site.name, status: 'ok' });
+        return entry;
+      }
     });
-    logActivity({ category: 'backup', action: `Tạo backup (${entry.type})`, target: site.name, status: 'ok' });
-    return entry;
-  })));
+    return queued.promise;
+  }));
 
   ipcMain.handle('backup:verify', respond(value => backupMod.verifyBackup(paths, typeof value === 'string' ? value : value?.id)));
+
+  ipcMain.handle('backup:testRestore', respond(async value => {
+    const req = isRecord(value) ? value : { id: typeof value === 'string' ? value : '' };
+    const id = String(req.id || '').trim();
+    const queued = jobQueue.enqueue({
+      type: 'backup_test',
+      project: id,
+      label: `Thử phục hồi backup ${id}`,
+      dedupeKey: `backup-test:${id}`,
+      cancellable: false,
+      meta: { backupId: id },
+      runner: async ctx => {
+        let dbApi = null;
+        try { dbApi = databaseApi(); } catch {}
+        const report = await backupMod.testRestoreBackup({
+          paths,
+          backupId: id,
+          dbApi,
+          requireDb: Boolean(req.requireDb),
+          onProgress: p => {
+            send('backup-progress', p);
+            ctx.setProgress({ percent: p.percent, stage: p.stage, message: p.label });
+          }
+        });
+        logActivity({
+          category: 'backup',
+          action: 'Thử phục hồi backup',
+          target: report.project || id,
+          status: report.ok ? 'ok' : 'error',
+          detail: `${report.fileCount} file, ${report.tableCount} bảng`
+        });
+        return report;
+      }
+    });
+    return queued.promise;
+  }));
 
   ipcMain.handle('backup:restore', respond(value => exclusive(async () => {
     const req = isRecord(value) ? value : {};
@@ -404,7 +461,18 @@ function registerExtraIpc(ctx) {
   }));
 
   ipcMain.handle('backup:schedule:get', respond(() => backupMod.loadBackupSchedule(paths.backupSchedule)));
-  ipcMain.handle('backup:schedule:set', respond(value => backupMod.saveBackupSchedule(paths.backupSchedule, isRecord(value) ? value : {})));
+  ipcMain.handle('backup:schedule:set', respond(value => {
+    const saved = backupMod.saveBackupSchedule(paths.backupSchedule, isRecord(value) ? value : {});
+    send('backup-schedule-update', saved);
+    try { backupScheduler?.tick(); } catch {}
+    return saved;
+  }));
+  ipcMain.handle('backup:schedule:runNow', respond(value => {
+    const project = typeof value === 'string' ? value : value?.project;
+    if (!backupScheduler) throw new Error('Bộ lập lịch backup chưa sẵn sàng.');
+    const res = backupScheduler.runNow(project);
+    return { project: res.project, jobId: res.jobId, deduplicated: res.deduplicated };
+  }));
 
   ipcMain.handle('nasani:inspect', respond(value => {
     const site = findSite(typeof value === 'string' ? value : value?.name);
@@ -550,11 +618,27 @@ function registerExtraIpc(ctx) {
     const req = isRecord(value) ? value : {};
     const deployMod = getDeploy();
     const projectDir = path.resolve(req.projectDir || '');
-    const files = deployMod.collectUploadFiles(projectDir, isRecord(req.options) ? req.options : {});
-    const filtered = deployMod.filterByQuickMode(files, req.quickMode || 'full');
-    const manifestPath = deployMod.manifestFilePath(path.join(paths.data, 'deploy-manifests'), projectDir, req.profileId || 'default');
+    const opts = isRecord(req.options) ? req.options : {};
+    const collected = deployMod.collectUploadFiles(projectDir, opts);
+    const filtered = deployMod.filterByQuickMode(collected.files, req.quickMode || opts.quickMode || 'full');
+    const manifestPath = deployMod.manifestFilePath(path.join(paths.data, 'deploy-manifests'), req.profileId || 'default', projectDir);
     const manifest = deployMod.loadManifest(manifestPath);
     return deployMod.compareLocalRemote({ files: filtered, manifest });
+  }));
+
+  ipcMain.handle('deploy:compareLive', respond(async value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    const deployMod = getDeploy();
+    const projectDir = path.resolve(req.projectDir || '');
+    const opts = isRecord(req.options) ? { ...req.options, quickMode: req.quickMode || req.options.quickMode || 'full' } : { quickMode: req.quickMode || 'full' };
+    return deployMod.inspectRemoteChanges({
+      projectDir,
+      ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+      options: opts,
+      profileId: req.profileId || '',
+      manifestsDir: path.join(paths.data, 'deploy-manifests')
+    });
   }));
 
   ipcMain.handle('deploy:history', respond(() => {
@@ -562,18 +646,63 @@ function registerExtraIpc(ctx) {
     return getDeploy().loadDeployHistory(paths.deployHistory);
   }));
 
-  ipcMain.handle('deploy:rollback', respond(value => exclusive(async () => {
+  ipcMain.handle('deploy:backups:clear', respond(() => {
+    requireVip();
+    const res = getDeploy().clearDeployBackups(paths.deployBackups, paths.deployHistory);
+    logActivity({ category: 'deploy', action: 'Dọn bản sao deploy', target: `${res.removedCount} phiên`, status: 'ok' });
+    return res;
+  }));
+
+  ipcMain.handle('deploy:rollback:preview', respond(async value => {
     requireVip();
     const req = isRecord(value) ? value : {};
-    const res = await getDeploy().rollbackDeploy({
+    return getDeploy().previewRollback({
       deployId: req.deployId,
       ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
-      backupsDir: paths.deployBackups,
-      onProgress: p => send('deploy-progress', p)
+      backupsDir: paths.deployBackups
     });
-    logActivity({ category: 'deploy', action: 'Khôi phục phiên deploy', target: req.deployId, status: 'ok' });
-    return res;
-  })));
+  }));
+
+  ipcMain.handle('deploy:rollback', respond(async value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    const queued = jobQueue.enqueue({
+      type: 'deploy_rollback',
+      project: String(req.deployId || ''),
+      label: `Khôi phục file phiên ${req.deployId || ''}`,
+      dedupeKey: `rollback:${req.deployId || ''}`,
+      cancellable: false,
+      meta: {
+        deployId: req.deployId || '',
+        host: req.ftpConfig?.host || '',
+        remotePath: req.ftpConfig?.remotePath || '',
+        deleteNewFiles: Boolean(req.deleteNewFiles)
+      },
+      runner: async ctx => {
+        const res = await getDeploy().rollbackDeploy({
+          deployId: req.deployId,
+          ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+          backupsDir: paths.deployBackups,
+          deleteNewFiles: Boolean(req.deleteNewFiles),
+          confirmDeleteNewFiles: Boolean(req.confirmDeleteNewFiles),
+          allowDrifted: Boolean(req.allowDrifted),
+          onProgress: p => {
+            send('deploy-progress', p);
+            ctx.setProgress(p);
+          }
+        });
+        logActivity({
+          category: 'deploy',
+          action: 'Khôi phục file phiên deploy',
+          target: req.deployId,
+          status: 'ok',
+          detail: `${res.restoredCount} file khôi phục, ${res.deletedNewCount} file mới đã xóa`
+        });
+        return res;
+      }
+    });
+    return queued.promise;
+  }));
 
   ipcMain.handle('deploy:verifyUrl', respond(value => {
     const url = typeof value === 'string' ? value : value?.url;
