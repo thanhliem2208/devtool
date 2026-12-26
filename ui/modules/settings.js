@@ -2,6 +2,26 @@
   const mystack = window.MyStack;
   let healthSignature = '';
 
+  function switchSubTab(tab) {
+    const target = ['general', 'runtime', 'license', 'health'].includes(tab) ? tab : 'general';
+    document.querySelectorAll('[data-set-tab]').forEach(btn => {
+      const active = btn.dataset.setTab === target;
+      btn.classList.toggle('sub-tab--active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    ['general', 'runtime', 'license', 'health'].forEach(key => {
+      const pane = document.querySelector(`#set-pane-${key}`);
+      if (pane) pane.hidden = key !== target;
+    });
+  }
+
+  function syncConditionalFields() {
+    const customWrap = document.querySelector('#custom-editor-wrap');
+    if (customWrap) customWrap.hidden = document.querySelector('#default-editor')?.value !== 'custom';
+    const mysqlWrap = document.querySelector('#mysql-version-wrap');
+    if (mysqlWrap) mysqlWrap.hidden = document.querySelector('#database-server')?.value !== 'mysql';
+  }
+
   function renderHealth(health) {
     if (!health) return;
     const sig = JSON.stringify(health);
@@ -12,8 +32,13 @@
     const pct = health.results.length ? Math.round((okCount / health.results.length) * 100) : 0;
     const warning = document.querySelector('#health-warning');
     if (warning) {
-      warning.textContent = failures.length ? `${failures.length} cảnh báo sức khỏe. Kiểm tra chi tiết bên phải.` : '';
+      warning.textContent = failures.length ? `${failures.length} cảnh báo sức khỏe — bấm để xem.` : '';
       warning.hidden = !failures.length;
+    }
+    const pill = document.querySelector('#set-health-pill');
+    if (pill) {
+      pill.textContent = String(failures.length);
+      pill.hidden = !failures.length;
     }
     const meta = document.querySelector('#health-meta');
     if (meta) {
@@ -102,19 +127,50 @@
       label.append(input, mystack.makeEl('span', 'check-item__label', svc.name));
       return label;
     }));
+    syncConditionalFields();
   }
 
   function init() {
+    document.querySelectorAll('[data-set-tab]').forEach(btn => {
+      btn.addEventListener('click', () => switchSubTab(btn.dataset.setTab));
+    });
+    document.querySelector('#health-warning')?.addEventListener('click', () => switchSubTab('health'));
+    document.querySelector('#default-editor')?.addEventListener('change', syncConditionalFields);
+    document.querySelector('#database-server')?.addEventListener('change', syncConditionalFields);
+    document.querySelector('#vip-key-toggle')?.addEventListener('click', () => {
+      const input = document.querySelector('#vip-key');
+      const btn = document.querySelector('#vip-key-toggle');
+      if (!input || !btn) return;
+      const reveal = input.type === 'password';
+      input.type = reveal ? 'text' : 'password';
+      btn.textContent = reveal ? 'Ẩn' : 'Hiện';
+    });
+
     document.querySelector('#settings-form')?.addEventListener('submit', async event => {
       event.preventDefault();
+      const apachePort = Number(document.querySelector('#apache-port').value);
+      const apacheSslPort = Number(document.querySelector('#apache-ssl-port').value);
+      const mysqlPort = Number(document.querySelector('#mysql-port').value);
+      const tld = document.querySelector('#site-tld').value.trim().toLowerCase();
+      const validPort = p => Number.isInteger(p) && p >= 1 && p <= 65535;
+      if (!validPort(apachePort) || !validPort(apacheSslPort) || !validPort(mysqlPort)) {
+        switchSubTab('runtime');
+        mystack.toast('Cổng phải là số nguyên từ 1 đến 65535.', 'warning');
+        return;
+      }
+      if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(tld) || tld.length > 63) {
+        switchSubTab('runtime');
+        mystack.toast('Đuôi domain không hợp lệ (chỉ a-z, 0-9, dấu gạch ngang).', 'warning');
+        return;
+      }
       const autostart = [...document.querySelectorAll('#autostart-list .check-item__input:checked')].map(el => el.value);
       const payload = {
-        apachePort: Number(document.querySelector('#apache-port').value),
-        apacheSslPort: Number(document.querySelector('#apache-ssl-port').value),
-        mysqlPort: Number(document.querySelector('#mysql-port').value),
+        apachePort,
+        apacheSslPort,
+        mysqlPort,
         databaseServer: document.querySelector('#database-server').value,
         mysqlVersion: document.querySelector('#mysql-version').value,
-        tld: document.querySelector('#site-tld').value.trim().toLowerCase(),
+        tld,
         phpRuntime: document.querySelector('#php-runtime').value,
         nodeVersion: document.querySelector('#node-version').value,
         theme: document.querySelector('#ui-theme').value,
@@ -184,5 +240,5 @@
     });
   }
 
-  mystack.modules.settings = { init, fillSettings, renderHealth };
+  mystack.modules.settings = { init, fillSettings, renderHealth, openTab: switchSubTab };
 })();

@@ -1,6 +1,7 @@
 @media (max-width: 1120px) {
   .kpi-grid,
   .service-strip,
+  .services-grid,
   .ext-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -15,14 +16,67 @@
   .scaffold-layout,
   .multilang-lang-grid,
   .dash-grid,
+  .dash-main,
+  .deploy-main-grid,
   .git-layout,
   .deploy-compare-grid {
     grid-template-columns: 1fr;
   }
 
+  .bk-bar,
+  .bk-bar--sched {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .proj-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .db-bar {
+    flex-wrap: wrap;
+  }
+
+  .db-cmp-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .db-cmp-bar__vs {
+    justify-self: center;
+  }
+
+  .db-rep-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .set-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .set-health-bar {
+    flex-wrap: wrap;
+  }
+
+  .ml-top-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tools-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .log-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .git-workspace {
+    grid-template-columns: 1fr;
+  }
+
   .multilang-conn-grid,
   .deploy-grid-4,
-  .wizard-steps {
+  .wizard-steps,
+  .ws-options {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -36,6 +90,11 @@
   .data-table__cell--secondary {
     display: none;
   }
+
+  .svc-utility-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 @media (max-width: 640px) {
@@ -46,7 +105,10 @@
   .sidebar {
     position: static;
     align-self: stretch;
+    block-size: auto;
+    max-block-size: none;
     min-block-size: auto;
+    overflow: visible;
     padding: 12px;
     border-inline-end: 0;
     border-block-end: 1px solid var(--line);
@@ -73,6 +135,12 @@
     flex-wrap: wrap;
     gap: 4px;
     margin-block-end: 0;
+    overflow: visible;
+  }
+
+  .nav-group + .nav-group {
+    padding-block-start: 0;
+    border-block-start: 0;
   }
 
   .navigation__item {
@@ -98,9 +166,20 @@
     grid-template-columns: 1fr;
   }
 
+  .dash-header,
+  .dash-project-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
   .page-header,
   .detail-header {
     align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .nasani-diff-summary {
+    align-items: stretch;
     flex-direction: column;
   }
 }
@@ -133,6 +212,54 @@
   .ai-messages,
   .ai-composer {
     padding-inline: 10px;
+  }
+
+  .ws-options,
+  .conflict-row {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+
+  .bk-bar,
+  .bk-bar--sched {
+    grid-template-columns: 1fr;
+  }
+
+  .proj-bar__filters,
+  .db-rep-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .db-create-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .set-ports {
+    grid-template-columns: 1fr;
+  }
+
+  .set-vip-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ml-db-row,
+  .ml-lang-row {
+    grid-template-columns: 1fr;
+  }
+
+  .log-bar,
+  .tool-card__inline {
+    grid-template-columns: 1fr;
+  }
+
+  .git-commit-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .diff-line {
+    grid-template-columns: 32px 32px 1fr;
   }
 
   .ai-settings-actions {

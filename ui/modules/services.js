@@ -3,15 +3,32 @@
   let rowsSignature = '';
   let runtimeMetrics = {};
   let selectedInstall = '';
+  let activeTab = 'overview';
+  let extCache = { phpId: '', extensions: [] };
 
   function serviceMeta(service, settings) {
-    if (service.id === 'apache') return { mark: 'AP', kindClass: 'server', cardClass: 'server', port: `HTTP :${settings.apachePort} · HTTPS :${settings.apacheSslPort}`, tags: ['mod_fcgid', settings.httpsAllSites ? 'SSL All' : 'VirtualHost'] };
-    if (service.id === 'mariadb') return { mark: 'DB', kindClass: 'database', cardClass: 'database', port: `TCP :${settings.mysqlPort}`, tags: [settings.databaseServer === 'mariadb' ? 'Mặc định' : 'Phụ', 'InnoDB'] };
-    if (service.id === 'mysql') return { mark: 'MY', kindClass: 'database', cardClass: 'database', port: `TCP :${settings.mysqlPort}`, tags: [settings.databaseServer === 'mysql' ? 'Mặc định' : 'Thay thế', 'MySQL 8'] };
-    if (service.id === 'mailpit') return { mark: 'MP', kindClass: 'server', cardClass: 'mail', port: 'SMTP :1025 · Web :8025', tags: ['Hộp thư cục bộ'] };
-    if (service.id === 'redis') return { mark: 'RD', kindClass: 'database', cardClass: 'database', port: 'TCP :6379', tags: ['Cache'] };
-    if (service.id === 'nginx') return { mark: 'NG', kindClass: 'server', cardClass: 'server', port: 'HTTP :8088', tags: ['Web Server'] };
-    return { mark: service.id.slice(0, 2).toUpperCase(), kindClass: 'runtime', cardClass: 'mail', port: 'Dịch vụ nền', tags: [] };
+    if (service.id === 'apache') return { mark: 'AP', kindClass: 'server', cardClass: 'server', port: `:${settings.apachePort} / :${settings.apacheSslPort}` };
+    if (service.id === 'mariadb') return { mark: 'DB', kindClass: 'database', cardClass: 'database', port: `:${settings.mysqlPort}` };
+    if (service.id === 'mysql') return { mark: 'MY', kindClass: 'database', cardClass: 'database', port: `:${settings.mysqlPort}` };
+    if (service.id === 'mailpit') return { mark: 'MP', kindClass: 'server', cardClass: 'mail', port: ':1025 / :8025' };
+    if (service.id === 'redis') return { mark: 'RD', kindClass: 'database', cardClass: 'database', port: ':6379' };
+    if (service.id === 'nginx') return { mark: 'NG', kindClass: 'server', cardClass: 'server', port: ':8088' };
+    return { mark: service.id.slice(0, 2).toUpperCase(), kindClass: 'runtime', cardClass: 'mail', port: '—' };
+  }
+
+  function switchSvcTab(tab) {
+    activeTab = ['overview', 'php-ext', 'ports'].includes(tab) ? tab : 'overview';
+    document.querySelectorAll('[data-svc-tab]').forEach(btn => {
+      const active = btn.dataset.svcTab === activeTab;
+      btn.classList.toggle('sub-tab--active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    ['overview', 'php-ext', 'ports'].forEach(key => {
+      const pane = document.querySelector(`#svc-pane-${key}`);
+      if (pane) pane.hidden = key !== activeTab;
+    });
+    if (activeTab === 'php-ext') loadPhpExtensions();
+    if (activeTab === 'ports') scanPorts();
   }
 
   function openInstall(service) {
@@ -22,16 +39,16 @@
     urlInput.value = service.downloadUrl || '';
     document.querySelector('#install-local').hidden = service.format === 'phar' || service.format === 'file';
     document.querySelector('#install-description').textContent = service.format === 'phar' || service.format === 'file'
-      ? `Thành phần này sẽ tải trực tiếp về máy từ đường dẫn HTTPS bên dưới.`
-      : 'Chọn file ZIP Windows x64 trên máy hoặc tải qua đường dẫn HTTPS.';
+      ? 'Tải trực tiếp từ đường dẫn HTTPS bên dưới.'
+      : 'Chọn file ZIP Windows x64 hoặc tải qua link HTTPS.';
     dialog.showModal();
   }
 
   async function runInstall(url, id = selectedInstall) {
     const progress = document.querySelector('#install-progress');
     progress.hidden = false;
-    document.querySelector('#progress-label').textContent = `Đang cài đặt ${id}…`;
-    const res = await mystack.mutate(() => window.api.install(id, url), `Đã cài xong ${id}.`);
+    document.querySelector('#progress-label').textContent = `Đang cài ${id}…`;
+    const res = await mystack.mutate(() => window.api.install(id, url), `Đã cài ${id}.`);
     progress.hidden = true;
     if (res?.warning) mystack.showNotice(res.warning, true);
   }
@@ -44,7 +61,7 @@
     quickAdd.hidden = !missing.length;
     const prev = select.value;
     select.replaceChildren(...missing.map(svc => {
-      const opt = mystack.makeEl('option', 'field__option', `${svc.name} (${svc.type || 'component'})`);
+      const opt = mystack.makeEl('option', 'field__option', svc.name);
       opt.value = svc.id;
       return opt;
     }));
@@ -76,12 +93,17 @@
 
   async function scanPorts() {
     const list = document.querySelector('#ports-conflict-list');
+    const badge = document.querySelector('#svc-ports-count');
     if (!list) return;
     const res = await mystack.invokeData(() => window.api.telemetryPorts());
     if (!res) return;
+    if (badge) {
+      badge.textContent = String(res.length);
+      badge.hidden = !res.length;
+    }
     if (!res.length) {
-      const li = mystack.makeEl('li', 'activity-item');
-      li.append(mystack.makeEl('span', 'activity-item__meta', 'Không có tiến trình nào đang giữ các cổng mặc định.'));
+      const li = mystack.makeEl('li', 'dash-empty');
+      li.append(mystack.makeEl('span', 'dash-empty__text', 'Tất cả cổng đều trống'));
       list.replaceChildren(li);
       return;
     }
@@ -89,21 +111,26 @@
       const li = mystack.makeEl('li', 'activity-item');
       const body = mystack.makeEl('div', 'activity-item__body');
       body.append(
-        mystack.makeEl('strong', 'activity-item__title', `Cổng ${item.port}`),
+        mystack.makeEl('strong', 'activity-item__title', `:${item.port}`),
         mystack.makeEl('span', 'activity-item__meta', `PID ${item.pid}${item.processName ? ' · ' + item.processName : ''}`)
       );
-      li.append(body, mystack.makeEl('span', 'tag-badge tag-badge--accent', 'Đang lắng nghe'));
+      li.append(body, mystack.makeEl('span', 'tag-badge tag-badge--accent', 'Đang dùng'));
       return li;
     }));
   }
 
-  async function loadPhpExtensions() {
+  function renderPhpExtGrid() {
     const grid = document.querySelector('#php-ext-grid');
-    const select = document.querySelector('#php-ext-runtime');
-    if (!grid || !select || !select.value) return;
-    const res = await mystack.invokeData(() => window.api.phpExtensionsList(select.value));
-    if (!res) return;
-    grid.replaceChildren(...res.extensions.map(ext => {
+    if (!grid) return;
+    const q = (document.querySelector('#php-ext-search')?.value || '').trim().toLowerCase();
+    const list = extCache.extensions.filter(ext => !q || ext.name.toLowerCase().includes(q));
+    if (!list.length) {
+      const empty = mystack.makeEl('div', 'dash-empty');
+      empty.append(mystack.makeEl('span', 'dash-empty__text', extCache.phpId ? 'Không tìm thấy extension' : 'Chưa cài PHP runtime'));
+      grid.replaceChildren(empty);
+      return;
+    }
+    grid.replaceChildren(...list.map(ext => {
       const label = mystack.makeEl('label', 'ext-item');
       const input = document.createElement('input');
       input.type = 'checkbox';
@@ -111,17 +138,30 @@
       input.checked = Boolean(ext.enabled);
       input.disabled = !ext.installed && !ext.enabled;
       input.addEventListener('change', async () => {
-        const updated = await mystack.invokeData(() => window.api.phpExtensionsSet(res.phpId, ext.name, input.checked));
+        const updated = await mystack.invokeData(() => window.api.phpExtensionsSet(extCache.phpId, ext.name, input.checked));
         if (updated) {
-          mystack.toast(`${input.checked ? 'Đã bật' : 'Đã tắt'} extension ${ext.name}. Khởi động lại Apache để áp dụng.`, 'success');
+          ext.enabled = input.checked;
+          mystack.toast(`${input.checked ? 'Đã bật' : 'Đã tắt'} ${ext.name}.`, 'success');
         } else {
           input.checked = !input.checked;
         }
       });
-      const text = mystack.makeEl('span', 'check-item__label', ext.name);
-      label.append(input, text);
+      label.append(input, mystack.makeEl('span', 'check-item__label', ext.name));
       return label;
     }));
+  }
+
+  async function loadPhpExtensions() {
+    const select = document.querySelector('#php-ext-runtime');
+    if (!select || !select.value) {
+      extCache = { phpId: '', extensions: [] };
+      renderPhpExtGrid();
+      return;
+    }
+    const res = await mystack.invokeData(() => window.api.phpExtensionsList(select.value));
+    if (!res) return;
+    extCache = { phpId: res.phpId, extensions: res.extensions || [] };
+    renderPhpExtGrid();
   }
 
   async function openConfigEditor(key) {
@@ -129,15 +169,23 @@
     if (!data) return;
     mystack.modal.openConfigEditor({
       key,
-      title: `Chỉnh sửa ${key}`,
+      title: `Sửa ${key}`,
       content: data.content,
       onSave: async content => {
         const saved = await mystack.invokeData(() => window.api.configWrite(key, content));
         if (!saved) return false;
-        mystack.toast(`Đã lưu ${key} (đã tạo ${key}.bak).`, 'success');
+        mystack.toast(`Đã lưu ${key}.`, 'success');
         return true;
       }
     });
+  }
+
+  function statusLabel(service) {
+    if (!service.installed) return 'Chưa cài';
+    if (service.state === 'running') return 'Chạy';
+    if (service.state === 'stopped') return 'Tắt';
+    if (service.state === 'error') return 'Lỗi';
+    return mystack.state.labels[service.state] || service.state;
   }
 
   function render(data) {
@@ -147,7 +195,7 @@
     const services = data.services || [];
     const runnable = services.filter(s => s.type === 'service');
     const running = runnable.filter(s => s.state === 'running');
-    document.querySelector('#services-summary').textContent = `${running.length}/${runnable.length} dịch vụ đang chạy · ${services.filter(s => s.installed).length}/${services.length} thành phần đã cài.`;
+    document.querySelector('#services-summary').textContent = `${running.length}/${runnable.length} chạy`;
     document.querySelector('#startup-notice').textContent = data.startupNotice || '';
     document.querySelector('#startup-notice').hidden = !data.startupNotice;
     document.querySelector('#services-empty').hidden = Boolean(services.length);
@@ -173,60 +221,64 @@
       const info = mystack.makeEl('div', 'service-card__info');
       info.append(
         mystack.makeEl('strong', 'service-card__name', service.name),
-        mystack.makeEl('span', 'service-card__port', service.installed ? meta.port : 'Chưa cài đặt')
+        mystack.makeEl('span', 'service-card__port', meta.port)
       );
-      const statusEl = mystack.makeEl('span', `status${isRunning ? ' status--running' : isError ? ' status--error' : service.installed ? ' status--installed' : ''}`, service.installed ? (mystack.state.labels[service.state] || service.state) : 'Chưa cài');
+      const statusEl = mystack.makeEl('span', `status${isRunning ? ' status--running' : isError ? ' status--error' : service.installed ? ' status--installed' : ''}`, statusLabel(service));
       head.append(mark, info, statusEl);
+      card.append(head);
 
-      const metrics = mystack.makeEl('div', 'service-card__metrics');
-      const telemetry = mystack.makeEl('div', 'service-card__telemetry');
-      (service.installed ? meta.tags : ['Chưa cài']).forEach(tag => {
-        telemetry.append(mystack.makeEl('span', 'telemetry-pill', tag));
-      });
-      const rtRow = mystack.makeEl('div', 'service-runtime-row');
       if (isRunning && rt.pid) {
-        rtRow.textContent = `PID ${rt.pid} · RAM ${mystack.formatBytes(rt.ramBytes)} · Uptime ${mystack.formatUptime(rt.uptimeSec)}`;
+        const rtRow = mystack.makeEl('div', 'service-runtime-row', `PID ${rt.pid} · ${mystack.formatBytes(rt.ramBytes)} · ${mystack.formatUptime(rt.uptimeSec)}`);
+        card.append(rtRow);
       } else if (rt.crashCount > 0) {
-        rtRow.textContent = `Đã crash ${rt.crashCount} lần`;
-      } else {
-        rtRow.textContent = service.installed ? 'Đang chờ' : 'Chưa có binary';
+        const rtRow = mystack.makeEl('div', 'service-runtime-row service-runtime-row--warn', `Crash ×${rt.crashCount}`);
+        card.append(rtRow);
       }
-      metrics.append(telemetry, rtRow);
 
       const actions = mystack.makeEl('div', 'service-card__actions');
       if (!service.installed) {
-        actions.append(mystack.button(service.format === 'phar' || service.format === 'file' ? 'Cài qua link' : 'Cài ZIP / Link', () => openInstall(service), disabled));
+        actions.append(mystack.button('Cài đặt', () => openInstall(service), disabled, 'quiet'));
       } else {
         if (isRunning) {
           actions.append(mystack.button('Dừng', () => mystack.mutate(() => window.api.stop(service.id), `Đã dừng ${service.name}`), disabled));
-          actions.append(mystack.button('Khởi động lại', () => mystack.mutate(() => window.api.restart(service.id), `Đã khởi động lại ${service.name}`), disabled, 'quiet'));
+          const restartBtn = mystack.button('↻', () => mystack.mutate(() => window.api.restart(service.id), `Đã khởi động lại ${service.name}`), disabled, 'quiet');
+          restartBtn.title = 'Khởi động lại';
+          actions.append(restartBtn);
         } else {
-          actions.append(mystack.button('Chạy', () => mystack.mutate(() => window.api.start(service.id), `Đã khởi động ${service.name}`), disabled, 'primary'));
+          actions.append(mystack.button('Chạy', () => mystack.mutate(() => window.api.start(service.id), `Đã chạy ${service.name}`), disabled, 'primary'));
         }
         if (service.id === 'apache' && isRunning) {
-          actions.append(mystack.button('Localhost ↗', () => mystack.request(() => window.api.openUrl(`http://localhost:${data.settings.apachePort || 80}/`)), false, 'quiet'));
+          const openBtn = mystack.button('↗', () => mystack.request(() => window.api.openUrl(`http://localhost:${data.settings.apachePort || 80}/`)), false, 'quiet');
+          openBtn.title = 'Mở Localhost';
+          actions.append(openBtn);
         }
         if (service.id === 'mailpit' && isRunning) {
-          actions.append(mystack.button('Hộp thư ↗', () => mystack.request(() => window.api.openUrl('http://127.0.0.1:8025/')), false, 'quiet'));
+          const openBtn = mystack.button('↗', () => mystack.request(() => window.api.openUrl('http://127.0.0.1:8025/')), false, 'quiet');
+          openBtn.title = 'Mở Mailpit';
+          actions.append(openBtn);
         }
         actions.append(mystack.button('Log', () => mystack.modules.logs?.openFor(service.id), false, 'quiet'));
         if (isError) {
-          actions.append(mystack.button('Hỏi AI', () => mystack.askAi(`Kiểm tra lỗi dịch vụ ${service.id}`), false, 'quiet'));
+          actions.append(mystack.button('AI', () => mystack.askAi(`Kiểm tra lỗi dịch vụ ${service.id}`), false, 'quiet'));
         }
       }
 
-      card.append(head, metrics, actions);
+      card.append(actions);
       return card;
     }));
   }
 
   function init() {
-    document.querySelector('#reload-registry')?.addEventListener('click', () => mystack.mutate(() => window.api.reloadRegistry(), 'Đã nạp lại danh sách dịch vụ.'));
-    document.querySelector('#start-all')?.addEventListener('click', () => mystack.mutate(() => window.api.startAll(), 'Đã khởi động tất cả dịch vụ.'));
+    document.querySelector('#reload-registry')?.addEventListener('click', () => mystack.mutate(() => window.api.reloadRegistry(), 'Đã nạp lại dịch vụ.'));
+    document.querySelector('#start-all')?.addEventListener('click', () => mystack.mutate(() => window.api.startAll(), 'Đã chạy tất cả dịch vụ.'));
     document.querySelector('#stop-all')?.addEventListener('click', () => mystack.mutate(() => window.api.stopAll(), 'Đã dừng tất cả dịch vụ.'));
     document.querySelector('#ports-scan-btn')?.addEventListener('click', scanPorts);
     document.querySelector('#php-ext-refresh')?.addEventListener('click', loadPhpExtensions);
     document.querySelector('#php-ext-runtime')?.addEventListener('change', loadPhpExtensions);
+    document.querySelector('#php-ext-search')?.addEventListener('input', renderPhpExtGrid);
+    document.querySelectorAll('[data-svc-tab]').forEach(btn => {
+      btn.addEventListener('click', () => switchSvcTab(btn.dataset.svcTab));
+    });
     document.querySelectorAll('[data-edit-config]').forEach(btn => {
       btn.addEventListener('click', () => openConfigEditor(btn.dataset.editConfig));
     });
@@ -247,13 +299,14 @@
       document.querySelector('#install-dialog')?.close();
       runInstall(url);
     });
+    switchSvcTab('overview');
   }
 
   function onShow() {
     refreshRuntimeMetrics();
     scanPorts();
-    loadPhpExtensions();
+    if (activeTab === 'php-ext') loadPhpExtensions();
   }
 
-  mystack.modules.services = { init, render, onShow, openInstall, refreshRuntimeMetrics, openConfigEditor };
+  mystack.modules.services = { init, render, onShow, openInstall, refreshRuntimeMetrics, openConfigEditor, switchSvcTab };
 })();

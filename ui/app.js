@@ -3,15 +3,20 @@
   let cmdEntries = [];
 
   function syncVipUi(vipActive, vipMode = 'none') {
-    const navDeploy = document.querySelector('.navigation__item[data-view="deploy"]');
-    if (navDeploy) navDeploy.hidden = !vipActive;
+    const vipPill = document.querySelector('#nav-deploy-vip');
+    if (vipPill) vipPill.hidden = Boolean(vipActive);
     const badge = document.querySelector('#vip-status-badge');
     if (badge) {
       badge.textContent = vipActive ? (vipMode === 'online' ? 'VIP Online' : 'VIP Offline') : 'Chưa kích hoạt';
       badge.className = `status ${vipActive ? 'status--running' : 'status--stopped'}`;
     }
-    if (!vipActive && mystack.state.activeView === 'deploy') {
-      showView('dashboard');
+    const gate = document.querySelector('#deploy-vip-gate');
+    const workspace = document.querySelector('#deploy-workspace');
+    if (gate) gate.hidden = Boolean(vipActive);
+    if (workspace) workspace.hidden = !vipActive;
+    const actions = document.querySelector('#deploy-header-actions');
+    if (actions) {
+      actions.querySelectorAll('button').forEach(btn => { btn.disabled = !vipActive; });
     }
   }
 
@@ -46,10 +51,22 @@
 
   function renderTools(data) {
     const sel = document.querySelector('#terminal-site');
+    const openBtn = document.querySelector('#open-terminal');
     if (!sel || !data) return;
+    const sites = data.sites || [];
+    if (!sites.length) {
+      const opt = mystack.makeEl('option', 'field__option', '-- Chưa có dự án --');
+      opt.value = '';
+      opt.disabled = true;
+      opt.selected = true;
+      sel.replaceChildren(opt);
+      if (openBtn) openBtn.disabled = true;
+      return;
+    }
     const prev = sel.value;
-    sel.replaceChildren(...(data.sites || []).map(s => Object.assign(mystack.makeEl('option', 'field__option', `${s.name} (${s.php})`), { value: s.name })));
-    if ((data.sites || []).some(s => s.name === prev)) sel.value = prev;
+    sel.replaceChildren(...sites.map(s => Object.assign(mystack.makeEl('option', 'field__option', `${s.name} (${s.php})`), { value: s.name })));
+    if (sites.some(s => s.name === prev)) sel.value = prev;
+    if (openBtn) openBtn.disabled = false;
   }
 
   function renderPinnedNav() {
@@ -212,7 +229,10 @@
     });
     document.querySelector('#open-command')?.addEventListener('click', openCommandPalette);
     document.querySelector('#command-input')?.addEventListener('input', e => renderCommandList(e.target.value));
-    document.querySelector('#topbar-alerts')?.addEventListener('click', () => showView('settings'));
+    document.querySelector('#topbar-alerts')?.addEventListener('click', () => {
+      showView('settings');
+      mystack.modules.settings?.openTab('health');
+    });
     document.querySelector('#open-localhost')?.addEventListener('click', () => {
       const port = mystack.state.current?.settings?.apachePort || 80;
       mystack.request(() => window.api.openUrl(`http://localhost:${port}/`));

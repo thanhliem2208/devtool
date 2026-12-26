@@ -1,6 +1,20 @@
 (() => {
   const mystack = window.MyStack;
   let signature = '';
+  let currentScope = 'all';
+  let wsSiteName = '';
+  let wsSessionId = '';
+  let wsLastEnv = null;
+
+  function switchScope(scope) {
+    currentScope = scope || 'all';
+    document.querySelectorAll('[data-site-scope]').forEach(btn => {
+      const active = btn.dataset.siteScope === currentScope;
+      btn.classList.toggle('sub-tab--active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    applyFilters();
+  }
 
   function updateBulkBar() {
     const bar = document.querySelector('#sites-bulk-bar');
@@ -14,6 +28,7 @@
     const url = `${site.https ? 'https://' : 'http://'}${site.host}:${site.https ? data.settings.apacheSslPort : data.settings.apachePort}`;
     const adminUrl = site.adminPath ? `${url}${site.adminPath}` : '';
     const items = [
+      { label: 'Bắt đầu làm việc', hint: 'PHP Env', action: () => openWorkspaceLaunch(site.name) },
       { label: 'Mở trang chi tiết', hint: 'Tab', action: () => mystack.modules.projectDetail?.open(site.name) },
       { label: 'Mở website ↗', action: () => { window.api.projectMarkOpened(site.name); mystack.request(() => window.api.openUrl(url)); } }
     ];
@@ -86,7 +101,7 @@
   }
 
   function applyFilters() {
-    const scope = document.querySelector('#site-scope')?.value || 'all';
+    const scope = currentScope;
     const typeFilter = document.querySelector('#site-filter-type')?.value || 'all';
     const phpFilter = document.querySelector('#site-filter-php')?.value || 'all';
     const query = mystack.searchText(document.querySelector('#site-search')?.value || '');
@@ -108,7 +123,10 @@
       if (ok) visible += 1;
     }
     document.querySelector('#sites-count').textContent = String(visible);
-    document.querySelector('#sites-no-match').hidden = visible > 0 || list.children.length === 0;
+    const noMatch = visible === 0 && list.children.length > 0;
+    document.querySelector('#sites-no-match').hidden = !noMatch;
+    const region = document.querySelector('#sites-table-region');
+    if (region) region.hidden = noMatch;
   }
 
   function populatePhpFilter(runtimes) {
@@ -129,7 +147,8 @@
     const runtimes = (data.services || []).filter(item => item.kind === 'php');
     populatePhpFilter(runtimes);
 
-    document.querySelector('#sites-summary').textContent = `${sites.length} dự án · ${(data.hosts || []).filter(h => h.status === 'ready').length}/${sites.length} hosts sẵn sàng`;
+    const readyCount = (data.hosts || []).filter(h => h.status === 'ready').length;
+    document.querySelector('#sites-summary').textContent = `${sites.length} dự án · ${readyCount}/${sites.length} hosts`;
     document.querySelector('#sites-restart').hidden = !data.apacheNeedsRestart;
     const errEl = document.querySelector('#sites-error');
     errEl.textContent = [data.siteError, data.hostsError].filter(Boolean).join('\n');
@@ -179,6 +198,9 @@
           pin.textContent = mystack.state.pinnedSites.has(site.name) ? '★' : '☆';
           applyFilters();
         });
+        const dot = mystack.makeEl('span', `proj-dot${isEnabled ? ' proj-dot--on' : ''}`);
+        dot.title = isEnabled ? 'Đang chạy' : 'Đang tắt';
+        dot.setAttribute('aria-label', dot.title);
         const mark = mystack.makeEl('span', `item-name__mark item-name__mark--${site.type === 'nasani' ? 'server' : site.type === 'wordpress' ? 'database' : 'runtime'}`, site.name.slice(0, 2).toUpperCase());
         const stack = mystack.makeEl('span', 'item-name__stack');
         const link = mystack.makeEl('button', 'item-name__link', site.host);
@@ -190,15 +212,12 @@
           navigator.clipboard?.writeText(u).then(() => mystack.toast(`Đã sao chép ${u}`, 'success'));
         });
         stack.append(link, sub);
-        itemWrap.append(pin, mark, stack);
+        itemWrap.append(pin, dot, mark, stack);
         if (site.tag) {
           const tag = mystack.makeEl('span', `tag-badge${site.color ? ' tag-badge--' + site.color : ''}`, site.tag);
           itemWrap.append(tag);
         }
         nameCell.append(itemWrap);
-
-        const statusCell = mystack.makeEl('td', 'data-table__cell');
-        statusCell.append(mystack.makeEl('span', `status${isEnabled ? ' status--running' : ''}`, isEnabled ? 'Đang chạy' : 'Đang tắt'));
 
         const phpCell = mystack.makeEl('td', 'data-table__cell');
         const phpSelect = mystack.makeEl('select', 'field field--compact');
@@ -234,23 +253,26 @@
         sslCell.append(sw);
 
         const actCell = mystack.makeEl('td', 'data-table__cell data-table__cell--actions');
-        const toggleBtn = mystack.button(isEnabled ? 'Dừng' : 'Chạy', () => mystack.mutate(() => window.api.setSite({ name: site.name, enabled: !isEnabled }), isEnabled ? `Đã tắt ${site.name}.` : `Đã bật ${site.name}.`), false, isEnabled ? '' : 'primary');
-        const webBtn = mystack.button('Mở ↗', () => {
+        const workBtn = mystack.button('Làm việc', () => openWorkspaceLaunch(site.name), false, 'primary');
+        workBtn.classList.add('button--compact');
+        const toggleBtn = mystack.button(isEnabled ? 'Tắt' : 'Bật', () => mystack.mutate(() => window.api.setSite({ name: site.name, enabled: !isEnabled }), isEnabled ? `Đã tắt ${site.name}.` : `Đã bật ${site.name}.`), false, 'quiet');
+        toggleBtn.classList.add('button--compact');
+        const webBtn = mystack.button('↗', () => {
           window.api.projectMarkOpened(site.name);
           const u = `${site.https ? 'https://' : 'http://'}${site.host}:${site.https ? data.settings.apacheSslPort : data.settings.apachePort}`;
           mystack.request(() => window.api.openUrl(u));
         }, false, 'quiet');
-        const editBtn = mystack.button('Editor', () => {
-          window.api.projectMarkOpened(site.name);
-          mystack.request(() => window.api.openEditor(site.name));
-        }, false, 'quiet');
+        webBtn.classList.add('button--compact');
+        webBtn.title = 'Mở website';
+        webBtn.setAttribute('aria-label', `Mở website ${site.name}`);
         const moreBtn = mystack.button('⋯', () => mystack.dropdown.openForButton(moreBtn, buildSiteMenuItems(site, data)), false, 'quiet');
+        moreBtn.classList.add('button--compact');
         moreBtn.setAttribute('aria-label', `Thêm thao tác cho ${site.name}`);
-        actCell.append(toggleBtn);
+        actCell.append(workBtn, toggleBtn);
         if (isEnabled) actCell.append(webBtn);
-        actCell.append(editBtn, moreBtn);
+        actCell.append(moreBtn);
 
-        row.append(checkCell, nameCell, statusCell, phpCell, dbCell, sslCell, actCell);
+        row.append(checkCell, nameCell, phpCell, dbCell, sslCell, actCell);
         return row;
       }));
     }
@@ -273,6 +295,216 @@
     }
     applyFilters();
     updateBulkBar();
+  }
+
+  function readWorkspacePrefs() {
+    return {
+      openEditor: Boolean(document.querySelector('#ws-opt-editor')?.checked),
+      openTerminal: Boolean(document.querySelector('#ws-opt-terminal')?.checked),
+      terminalMode: document.querySelector('#ws-opt-terminal-mode')?.value === 'external' ? 'external' : 'integrated',
+      openUrl: Boolean(document.querySelector('#ws-opt-url')?.checked),
+      openAdmin: Boolean(document.querySelector('#ws-opt-admin')?.checked),
+      startDatabase: Boolean(document.querySelector('#ws-opt-db')?.checked)
+    };
+  }
+
+  function applyWorkspacePrefs(prefs) {
+    if (!prefs) return;
+    document.querySelector('#ws-opt-editor').checked = prefs.openEditor !== false;
+    document.querySelector('#ws-opt-terminal').checked = prefs.openTerminal !== false;
+    document.querySelector('#ws-opt-terminal-mode').value = prefs.terminalMode === 'external' ? 'external' : 'integrated';
+    document.querySelector('#ws-opt-url').checked = prefs.openUrl !== false;
+    document.querySelector('#ws-opt-admin').checked = Boolean(prefs.openAdmin);
+    document.querySelector('#ws-opt-db').checked = prefs.startDatabase !== false;
+  }
+
+  function renderWorkspaceEnv(report) {
+    wsLastEnv = report;
+    const statusEl = document.querySelector('#ws-env-status');
+    const summaryEl = document.querySelector('#ws-env-summary');
+    const notesEl = document.querySelector('#ws-env-notes');
+    const issuesEl = document.querySelector('#ws-env-issues');
+    const unknownsEl = document.querySelector('#ws-env-unknowns');
+    const remediesEl = document.querySelector('#ws-env-remedies');
+    const badgeEl = document.querySelector('#ws-launch-php-badge');
+    if (!report || !statusEl) return;
+
+    badgeEl.textContent = `${report.currentRuntime?.name || report.sitePhp}${report.currentRuntime?.version ? ` (${report.currentRuntime.version})` : ''}`;
+    statusEl.className = `status ${report.ok ? 'status--running' : 'status--warning'}`;
+    statusEl.textContent = report.ok ? 'Tương thích' : `${report.issues?.length || 0} vấn đề`;
+    summaryEl.textContent = `${report.cliCheck?.detail || ''} ${report.composerCheckMode === 'composer_readonly' ? '(Đã đối chiếu bằng Composer check-platform-reqs)' : ''}`.trim();
+
+    if (report.composerNotes?.length) {
+      notesEl.hidden = false;
+      notesEl.replaceChildren(...report.composerNotes.map(n => mystack.makeEl('span', 'ws-env-notes__item', n)));
+    } else {
+      notesEl.hidden = true;
+      notesEl.replaceChildren();
+    }
+
+    issuesEl.replaceChildren(...(report.issues || []).map(issue => {
+      const box = mystack.makeEl('div', 'validator-item validator-item--warn');
+      const title = mystack.makeEl('strong', 'validator-item__title', `${issue.source}${issue.packageVersion ? ` (${issue.packageVersion})` : ''} · ${issue.requirement}`);
+      const detail = mystack.makeEl('p', 'validator-item__detail', issue.message);
+      box.append(title, detail);
+      if (issue.kind === 'extension' && issue.canEnableInIni) {
+        const affected = report.sharedIniImpact || [];
+        const btn = mystack.button(`Bật ext-${issue.extension} cho ${report.sitePhp}`, () => {
+          const affectedText = affected.length
+            ? `File php.ini của ${report.sitePhp} đang dùng chung với: ${affected.join(', ')}. Các dự án này cũng sẽ chịu ảnh hưởng.`
+            : `Sẽ bật extension=${issue.extension} trong php.ini của ${report.sitePhp} (chỉ ảnh hưởng dự án này).`;
+          mystack.modal.confirmAction({
+            title: `Xác nhận sửa php.ini (${report.sitePhp})`,
+            description: `${affectedText} Bạn có chắc muốn bật ext-${issue.extension}?`,
+            confirmLabel: 'Xác nhận bật',
+            onConfirm: async () => {
+              const updated = await mystack.invokeData(() => window.api.projectPhpEnvEnableExt({
+                name: report.siteName,
+                phpId: report.sitePhp,
+                extension: issue.extension,
+                confirmed: true
+              }));
+              if (updated) {
+                renderWorkspaceEnv(updated);
+                mystack.toast(`Đã bật ext-${issue.extension} cho ${report.sitePhp}.`, 'success');
+              }
+            }
+          });
+        }, false, 'primary');
+        box.append(btn);
+      }
+      return box;
+    }));
+
+    if (report.unknowns?.length) {
+      unknownsEl.hidden = false;
+      unknownsEl.replaceChildren(...report.unknowns.map(u => mystack.makeEl('span', 'ws-env-unknowns__item', `Chưa xác định: ${u}`)));
+    } else {
+      unknownsEl.hidden = true;
+      unknownsEl.replaceChildren();
+    }
+
+    const remedyNodes = [];
+    for (const rt of (report.compatibleRuntimes || [])) {
+      if (rt.current) continue;
+      const label = rt.fullyCompatible
+        ? `Chuyển riêng site sang ${rt.name} (${rt.version}) · Đủ ext`
+        : `Chuyển riêng site sang ${rt.name} (${rt.version}) · Thiếu ${rt.missingExtensions.join(', ')}`;
+      remedyNodes.push(mystack.button(label, async () => {
+        await mystack.mutate(() => window.api.setSite({ name: report.siteName, php: rt.id }), `Đã chuyển riêng ${report.siteName} sang ${rt.name}.`);
+        await refreshWorkspaceEnv();
+      }, false, rt.fullyCompatible ? 'primary' : ''));
+    }
+    remediesEl.replaceChildren(...remedyNodes);
+    document.querySelector('#ws-launch-skip-env').hidden = Boolean(report.ok);
+  }
+
+  async function refreshWorkspaceEnv() {
+    if (!wsSiteName) return;
+    const statusEl = document.querySelector('#ws-env-status');
+    statusEl.className = 'status';
+    statusEl.textContent = 'Đang kiểm tra…';
+    const report = await mystack.invokeData(() => window.api.projectPhpEnvInspect(wsSiteName));
+    if (report) renderWorkspaceEnv(report);
+  }
+
+  function renderWorkspaceSteps(result) {
+    const panel = document.querySelector('#ws-steps-panel');
+    const list = document.querySelector('#ws-steps-list');
+    const errBox = document.querySelector('#ws-error-box');
+    const retryBtn = document.querySelector('#ws-launch-retry');
+    const runBtn = document.querySelector('#ws-launch-run');
+    if (!panel || !result) return;
+    panel.hidden = false;
+    list.replaceChildren(...(result.steps || []).map(st => {
+      const cls = st.status === 'done'
+        ? 'ws-step ws-step--done'
+        : st.status === 'failed'
+          ? 'ws-step ws-step--failed'
+          : 'ws-step';
+      const row = mystack.makeEl('div', cls);
+      row.append(
+        mystack.makeEl('span', 'ws-step__name', st.label),
+        mystack.makeEl('span', 'ws-step__detail', st.status === 'done' ? (st.detail || 'Xong') : st.status === 'failed' ? 'Lỗi' : 'Chờ')
+      );
+      return row;
+    }));
+    const failedStep = (result.steps || []).find(s => s.status === 'failed');
+    if (failedStep) {
+      wsSessionId = result.sessionId;
+      retryBtn.hidden = false;
+      runBtn.hidden = true;
+      errBox.hidden = false;
+      const msg = mystack.makeEl('span', 'ws-error-box__msg', `${failedStep.label}: ${failedStep.error}`);
+      const actions = mystack.makeEl('div', 'ws-error-box__actions');
+      if (failedStep.remediation?.busyPorts?.length) {
+        const bp = failedStep.remediation.busyPorts.map(p => `cổng ${p.port} (PID ${p.pid || '?'})`).join(', ');
+        actions.append(mystack.makeEl('span', 'tag-badge tag-badge--danger', `Đang bận: ${bp}`));
+        actions.append(mystack.button('Mở Dịch vụ xử lý cổng', () => {
+          document.querySelector('#workspace-launch-dialog').close();
+          mystack.showView('services');
+        }, false, ''));
+      }
+      if (failedStep.remediation?.type === 'php_env' && failedStep.remediation.envReport) {
+        renderWorkspaceEnv(failedStep.remediation.envReport);
+      }
+      errBox.replaceChildren(msg, actions);
+    } else {
+      errBox.hidden = true;
+      errBox.replaceChildren();
+      retryBtn.hidden = true;
+      runBtn.hidden = false;
+      if (result.status === 'done') {
+        wsSessionId = '';
+        for (const act of (result.uiActions || [])) {
+          if (act.type === 'open_integrated_terminal') {
+            mystack.modules.terminal?.openForSite(act.siteName);
+          }
+        }
+        mystack.toast(`Đã sẵn sàng làm việc với ${wsSiteName}.`, 'success');
+      }
+    }
+  }
+
+  async function executeWorkspaceLaunch({ resume = false, skipEnvCheck = false } = {}) {
+    if (!wsSiteName) return;
+    const prefs = readWorkspacePrefs();
+    const res = await mystack.invokeData(() => window.api.projectWorkspaceStart({
+      name: wsSiteName,
+      prefs,
+      sessionId: resume ? wsSessionId : '',
+      skipEnvCheck
+    }));
+    if (res) {
+      renderWorkspaceSteps(res);
+    }
+  }
+
+  async function openWorkspaceLaunch(siteName) {
+    wsSiteName = siteName;
+    wsSessionId = '';
+    const dialog = document.querySelector('#workspace-launch-dialog');
+    if (!dialog) return;
+    document.querySelector('#ws-launch-title').textContent = `Bắt đầu làm việc: ${siteName}`;
+    document.querySelector('#ws-steps-panel').hidden = true;
+    document.querySelector('#ws-launch-retry').hidden = true;
+    document.querySelector('#ws-launch-run').hidden = false;
+    document.querySelector('#ws-error-box').hidden = true;
+    const prefs = await mystack.invokeData(() => window.api.projectWorkspacePrefsGet(siteName));
+    if (prefs) applyWorkspacePrefs(prefs);
+    const close = () => {
+      if (wsSessionId) window.api.projectWorkspaceReset(wsSessionId).catch(() => {});
+      wsSessionId = '';
+      dialog.close();
+    };
+    document.querySelector('#ws-launch-close').onclick = close;
+    document.querySelector('#ws-launch-cancel').onclick = close;
+    document.querySelector('#ws-env-refresh').onclick = refreshWorkspaceEnv;
+    document.querySelector('#ws-launch-run').onclick = () => executeWorkspaceLaunch({ resume: false, skipEnvCheck: false });
+    document.querySelector('#ws-launch-retry').onclick = () => executeWorkspaceLaunch({ resume: true, skipEnvCheck: false });
+    document.querySelector('#ws-launch-skip-env').onclick = () => executeWorkspaceLaunch({ resume: Boolean(wsSessionId), skipEnvCheck: true });
+    dialog.showModal();
+    await refreshWorkspaceEnv();
   }
 
   function openCreateDialog(zipPathPreset = '') {
@@ -304,7 +536,11 @@
     document.querySelector('#sync-hosts')?.addEventListener('click', () => mystack.mutate(() => window.api.syncHosts(), 'Đã đồng bộ file hosts.'));
     document.querySelector('#open-create-site')?.addEventListener('click', () => openCreateDialog());
     document.querySelector('#open-scaffold-site')?.addEventListener('click', () => mystack.modules.scaffold?.open());
-    document.querySelector('#site-scope')?.addEventListener('change', applyFilters);
+    document.querySelector('#sites-empty-create')?.addEventListener('click', () => openCreateDialog());
+    document.querySelector('#sites-empty-scaffold')?.addEventListener('click', () => mystack.modules.scaffold?.open());
+    document.querySelectorAll('[data-site-scope]').forEach(btn => {
+      btn.addEventListener('click', () => switchScope(btn.dataset.siteScope));
+    });
     document.querySelector('#site-filter-type')?.addEventListener('change', applyFilters);
     document.querySelector('#site-filter-php')?.addEventListener('change', applyFilters);
     document.querySelector('#site-search')?.addEventListener('input', applyFilters);
@@ -328,6 +564,11 @@
       mystack.state.selectedProjectNames.clear();
       updateBulkBar();
     };
+    document.querySelector('#bulk-nasani-scan')?.addEventListener('click', () => {
+      const names = [...mystack.state.selectedProjectNames];
+      if (!names.length) return;
+      mystack.modules.nasani?.openBatchForSites(names);
+    });
     document.querySelector('#bulk-clear-cache')?.addEventListener('click', () => runBulk('clearCache', 'Đã xóa cache hàng loạt.'));
     document.querySelector('#bulk-enable')?.addEventListener('click', () => runBulk('enable', 'Đã bật các dự án đã chọn.'));
     document.querySelector('#bulk-disable')?.addEventListener('click', () => runBulk('disable', 'Đã tắt các dự án đã chọn.'));
@@ -388,5 +629,5 @@
     });
   }
 
-  mystack.modules.projects = { init, render, openCreateDialog, applyFilters };
+  mystack.modules.projects = { init, render, openCreateDialog, openWorkspaceLaunch, applyFilters };
 })();

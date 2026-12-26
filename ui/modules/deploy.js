@@ -10,14 +10,27 @@
     export_db: 'Xuất & chuẩn hóa SQL',
     scan: 'Quét danh sách file',
     connect: 'Kết nối hosting',
+    conflict_check: 'Kiểm tra xung đột nội dung',
     backup_remote: 'Sao lưu bản gốc trên host',
     upload: 'Tải mã nguồn lên host',
+    baseline: 'Lưu mốc nội dung deploy',
     manifest: 'Cập nhật manifest',
     import_db: 'Nhập SQL lên host',
     upload_sql: 'Tải file SQL lên host',
     clear_cache: 'Xóa cache trên host',
     verify_url: 'Kiểm tra URL sau deploy',
     error: 'Gặp lỗi'
+  };
+
+  const CONFLICT_LABELS = {
+    remote_modified: { text: 'Host đã sửa', cls: 'status--warning' },
+    remote_deleted: { text: 'Host đã xóa', cls: 'status--danger' },
+    no_baseline: { text: 'Chưa có mốc', cls: 'status--warning' },
+    unreadable: { text: 'Không đọc được', cls: 'status--danger' },
+    unknown: { text: 'Không rõ trạng thái', cls: 'status--danger' },
+    safe_update: { text: 'Cập nhật an toàn', cls: 'status--running' },
+    new_file: { text: 'File mới', cls: 'status--installed' },
+    same_as_remote: { text: 'Giống hệt host', cls: 'status--installed' }
   };
 
   function setNotice(msg = '', isError = false) {
@@ -303,16 +316,49 @@
     }));
   }
 
+  function switchDeployTab(tab) {
+    const active = ['run', 'remote', 'history'].includes(tab) ? tab : 'run';
+    document.querySelectorAll('[data-dp-tab]').forEach(btn => {
+      const match = btn.dataset.dpTab === active;
+      btn.classList.toggle('sub-tab--active', match);
+      btn.setAttribute('aria-selected', String(match));
+    });
+    ['run', 'remote', 'history'].forEach(key => {
+      const pane = document.querySelector(`#dp-pane-${key}`);
+      if (pane) pane.hidden = key !== active;
+    });
+    if (active === 'history' && mystack.state.current?.vipActive) refreshHistory();
+    if (active === 'remote' && mystack.state.current?.vipActive) {
+      const ftp = readFtp();
+      if (ftp.host && ftp.user) loadRemote(currentRemoteDir || ftp.remotePath || '/public_html');
+    }
+  }
+
   async function initView() {
-    if (!mystack.state.current?.vipActive) return;
+    const vipActive = Boolean(mystack.state.current?.vipActive);
+    const gate = document.querySelector('#deploy-vip-gate');
+    const workspace = document.querySelector('#deploy-workspace');
+    if (gate) gate.hidden = vipActive;
+    if (workspace) workspace.hidden = !vipActive;
+    const actions = document.querySelector('#deploy-header-actions');
+    if (actions) {
+      actions.querySelectorAll('button').forEach(btn => { btn.disabled = !vipActive; });
+    }
+    if (!vipActive) return;
     const sites = mystack.state.current?.sites || [];
     const siteSel = document.querySelector('#deploy-site-select');
     const prev = siteSel.value;
-    siteSel.replaceChildren(...sites.map(s => Object.assign(mystack.makeEl('option', 'field__option', s.name), { value: s.directory })));
-    if (sites.some(s => s.directory === prev)) siteSel.value = prev;
-    if (siteSel.value) {
-      document.querySelector('#deploy-project-path').value = siteSel.value;
-      document.querySelector('#deploy-env-badge').textContent = siteSel.options[siteSel.selectedIndex]?.textContent || 'Đã chọn';
+    if (!sites.length) {
+      siteSel.replaceChildren(Object.assign(mystack.makeEl('option', 'field__option', '-- Chưa có dự án --'), { value: '' }));
+      document.querySelector('#deploy-project-path').value = '';
+      document.querySelector('#deploy-env-badge').textContent = 'Chưa chọn';
+    } else {
+      siteSel.replaceChildren(...sites.map(s => Object.assign(mystack.makeEl('option', 'field__option', s.name), { value: s.directory })));
+      if (sites.some(s => s.directory === prev)) siteSel.value = prev;
+      if (siteSel.value) {
+        document.querySelector('#deploy-project-path').value = siteSel.value;
+        document.querySelector('#deploy-env-badge').textContent = siteSel.options[siteSel.selectedIndex]?.textContent || 'Đã chọn';
+      }
     }
     const dbRes = await window.api.databases().catch(() => null);
     const dbSel = document.querySelector('#deploy-local-db');
@@ -394,7 +440,220 @@
     ].join('\n');
   }
 
-  async function runConfirmedDeploy(projectDir, ftp, db, opts) {
+  function renderConflictDiff(diff, relPath) {
+    const panel = document.querySelector('#deploy-diff-panel');
+    const titleEl = document.querySelector('#deploy-diff-title');
+    const noticeEl = document.querySelector('#deploy-diff-notice');
+    const bodyEl = document.querySelector('#deploy-diff-body');
+    if (!panel || !bodyEl) return;
+    panel.hidden = false;
+    titleEl.textContent = `Khác biệt: ${relPath}`;
+    if (!diff || !diff.allowed) {
+      noticeEl.hidden = false;
+      noticeEl.textContent = diff?.reason || 'Không hiển thị khác biệt cho tệp này.';
+      bodyEl.replaceChildren();
+      return;
+    }
+    const parts = [];
+    if (diff.redacted) parts.push('Đã tự động che thông tin nhạy cảm (mật khẩu, token, key).');
+    if (diff.stats) parts.push(`+${diff.stats.added} dòng thêm · -${diff.stats.removed} dòng xóa.`);
+    if (diff.truncated) parts.push('Nội dung khác biệt quá dài, đã rút gọn.');
+    noticeEl.hidden = !parts.length;
+    noticeEl.textContent = parts.join(' ');
+    if (!(diff.lines || []).length) {
+      bodyEl.replaceChildren(mystack.makeEl('div', 'diff-line diff-line--hunk', 'Không phát hiện khác biệt theo dòng sau khi chuẩn hóa.'));
+      return;
+    }
+    bodyEl.replaceChildren(...diff.lines.map(ln => {
+      const cls = ln.type === 'add'
+        ? 'diff-line diff-line--add'
+        : ln.type === 'del'
+          ? 'diff-line diff-line--del'
+          : ln.type === 'hunk'
+            ? 'diff-line diff-line--hunk'
+            : 'diff-line';
+      const row = mystack.makeEl('div', cls);
+      const oldSpan = mystack.makeEl('span', 'diff-line__num', ln.oldLine ?? '');
+      const newSpan = mystack.makeEl('span', 'diff-line__num', ln.newLine ?? '');
+      const prefix = ln.type === 'add' ? '+ ' : ln.type === 'del' ? '- ' : ln.type === 'hunk' ? '' : '  ';
+      const textSpan = mystack.makeEl('span', 'diff-line__text', `${prefix}${ln.text ?? ''}`);
+      row.append(oldSpan, newSpan, textSpan);
+      return row;
+    }));
+  }
+
+  async function openDeployConfirmModal(projectDir, ftp, db, opts, { previewOnly = false } = {}) {
+    setNotice('Đang đối chiếu nội dung local, host và mốc lần deploy gần nhất…');
+    const report = await mystack.invokeData(() => window.api.deployInspectConflicts({
+      projectDir,
+      profileId: document.querySelector('#deploy-profile-select').value,
+      ftpConfig: ftp,
+      dbConfig: db,
+      options: opts,
+      quickMode
+    }));
+    setNotice('');
+    if (!report) return;
+
+    const dialog = document.querySelector('#deploy-confirm-dialog');
+    const sum = report.summary || {};
+    document.querySelector('#deploy-confirm-title').textContent = previewOnly
+      ? 'Xem trước & kiểm tra xung đột trước khi deploy'
+      : 'Xác nhận triển khai lên Hosting';
+
+    document.querySelector('#deploy-confirm-meta').replaceChildren(
+      ...[
+        { label: 'Host', value: `${(report.protocol || ftp.protocol || 'ftp').toUpperCase()} ${report.target.host}:${report.target.port}` },
+        { label: 'Môi trường', value: (report.target.environment || 'demo').toUpperCase() },
+        { label: 'Thư mục đích', value: report.target.remoteBase },
+        { label: 'Chế độ', value: opts.zipDeploy ? 'Nén ZIP' : 'Tải từng file' },
+        { label: 'Mốc so sánh', value: report.hasBaseline ? 'Đã có mốc cho môi trường này' : 'Chưa có mốc (lần đầu hoặc khác môi trường)' }
+      ].map(row => {
+        const div = mystack.makeEl('div', 'check-row');
+        div.append(mystack.makeEl('span', 'job-row__meta', row.label), mystack.makeEl('strong', 'job-row__title', row.value));
+        return div;
+      })
+    );
+
+    document.querySelector('#deploy-conflict-summary').replaceChildren(
+      mystack.makeEl('span', 'status status--running', `Sẽ gửi: ${sum.upload || 0}`),
+      mystack.makeEl('span', 'status status--installed', `Giống host (bỏ qua): ${sum.sameAsRemote || 0}`),
+      mystack.makeEl('span', `status ${(sum.requiresDecision || 0) > 0 ? 'status--warning' : 'status--installed'}`, `Cần xử lý: ${sum.requiresDecision || 0}`),
+      mystack.makeEl('span', `status ${(sum.blocked || 0) > 0 ? 'status--danger' : 'status--installed'}`, `Bị chặn: ${sum.blocked || 0}`)
+    );
+
+    const diffPanel = document.querySelector('#deploy-diff-panel');
+    diffPanel.hidden = true;
+    document.querySelector('#deploy-diff-close').onclick = () => { diffPanel.hidden = true; };
+
+    const decisionSelects = new Map();
+    const conflictItems = (report.items || []).filter(i => i.requiresDecision);
+    const conflictPanel = document.querySelector('#deploy-conflict-panel');
+    const conflictList = document.querySelector('#deploy-conflict-list');
+    document.querySelector('#deploy-conflict-count').textContent = String(conflictItems.length);
+    conflictPanel.hidden = conflictItems.length === 0;
+    conflictList.replaceChildren(...conflictItems.map(item => {
+      const badgeSpec = CONFLICT_LABELS[item.status] || { text: item.status, cls: 'status--warning' };
+      const row = mystack.makeEl('div', `conflict-row ${item.status === 'remote_deleted' ? 'conflict-row--danger' : 'conflict-row--warn'}`);
+      const info = mystack.makeEl('div', 'conflict-row__info');
+      const pathEl = mystack.makeEl('strong', 'conflict-row__path', item.relPath);
+      const reasonEl = mystack.makeEl('span', 'conflict-row__reason', item.reason);
+      const metaLine = mystack.makeEl('span', 'conflict-row__reason', `Local: ${mystack.formatBytes(item.localSize)} · Host: ${item.remoteExists ? mystack.formatBytes(item.remoteSize) : 'Không tồn tại'}${item.transformed ? ' · Nội dung biến đổi khi gửi' : ''}`);
+      info.append(mystack.makeEl('span', `status ${badgeSpec.cls}`, badgeSpec.text), pathEl, reasonEl, metaLine);
+
+      const controls = mystack.makeEl('div', 'conflict-row__controls');
+      if (item.isEnv) {
+        controls.append(mystack.makeEl('span', 'tag-badge', 'Ẩn nội dung .env'));
+      } else if (item.canDiff) {
+        controls.append(mystack.button('Xem khác biệt', async () => {
+          const diff = await mystack.invokeData(() => window.api.deployConflictDiff(report.previewId, item.relPath));
+          if (diff) renderConflictDiff(diff, item.relPath);
+        }, false, 'quiet'));
+      } else {
+        controls.append(mystack.makeEl('span', 'tag-badge', 'Không xem diff'));
+      }
+
+      const sel = mystack.makeEl('select', 'field field--compact');
+      sel.setAttribute('aria-label', `Chọn xử lý cho ${item.relPath}`);
+      sel.append(
+        Object.assign(mystack.makeEl('option', 'field__option', 'Giữ nguyên host (Bỏ qua)'), { value: 'skip' }),
+        Object.assign(mystack.makeEl('option', 'field__option', 'Xác nhận ghi đè lên host'), { value: 'overwrite' })
+      );
+      sel.value = 'skip';
+      decisionSelects.set(item.relPath, sel);
+      controls.append(sel);
+      row.append(info, controls);
+      return row;
+    }));
+
+    const blockedItems = (report.items || []).filter(i => i.status === 'unreadable' || i.status === 'unknown');
+    const blockedPanel = document.querySelector('#deploy-conflict-blocked-panel');
+    const blockedList = document.querySelector('#deploy-conflict-blocked-list');
+    document.querySelector('#deploy-conflict-blocked-count').textContent = String(blockedItems.length);
+    blockedPanel.hidden = blockedItems.length === 0;
+    blockedList.replaceChildren(...blockedItems.map(item => {
+      const badgeSpec = CONFLICT_LABELS[item.status] || { text: 'Bị chặn', cls: 'status--danger' };
+      const row = mystack.makeEl('div', 'conflict-row conflict-row--danger');
+      const info = mystack.makeEl('div', 'conflict-row__info');
+      info.append(
+        mystack.makeEl('span', `status ${badgeSpec.cls}`, badgeSpec.text),
+        mystack.makeEl('strong', 'conflict-row__path', item.relPath),
+        mystack.makeEl('span', 'conflict-row__reason', item.reason)
+      );
+      row.append(info);
+      return row;
+    }));
+
+    const sendCheckboxes = new Map();
+    const safeUpdates = (report.items || []).filter(i => i.status === 'safe_update');
+    const newFiles = (report.items || []).filter(i => i.status === 'new_file');
+
+    const buildSelectableCard = (title, list, emptyText) => {
+      const card = mystack.makeEl('div', 'panel');
+      const head = mystack.makeEl('header', 'panel__header');
+      head.append(mystack.makeEl('h3', 'panel__title', `${title} (${list.length})`));
+      const body = mystack.makeEl('div', 'panel-body');
+      if (!list.length) {
+        body.append(mystack.makeEl('span', 'conflict-row__reason', emptyText));
+      } else {
+        const wrap = mystack.makeEl('div', 'conflict-select-list');
+        for (const item of list.slice(0, 120)) {
+          const lbl = mystack.makeEl('label', 'conflict-select-item');
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'check-item__input';
+          cb.checked = true;
+          sendCheckboxes.set(item.relPath, cb);
+          const txt = mystack.makeEl('span', 'conflict-select-item__label', `${item.relPath} (${mystack.formatBytes(item.localSize)})`);
+          lbl.append(cb, txt);
+          wrap.append(lbl);
+        }
+        if (list.length > 120) {
+          wrap.append(mystack.makeEl('span', 'conflict-row__reason', `… và ${list.length - 120} file khác sẽ được gửi mặc định.`));
+        }
+        body.append(wrap);
+      }
+      card.append(head, body);
+      return card;
+    };
+
+    document.querySelector('#deploy-confirm-db-note').textContent = opts.backupBeforeOverwrite
+      ? 'Hệ thống sẽ tận dụng bản remote đã tải khi kiểm tra xung đột để sao lưu trước khi ghi đè (không tải hai lần). Rollback chỉ áp dụng cho file, KHÔNG hoàn tác DB.'
+      : 'Đang tắt sao lưu bản gốc trước khi ghi đè — phiên này sẽ không tạo bản Rollback trong MyStack.';
+
+    document.querySelector('#deploy-confirm-lists').replaceChildren(
+      buildSelectableCard('File mới', newFiles, 'Không có file mới.'),
+      buildSelectableCard('Cập nhật an toàn', safeUpdates, 'Không có file cập nhật an toàn.')
+    );
+
+    const submitBtn = document.querySelector('#deploy-confirm-submit');
+    submitBtn.textContent = previewOnly ? 'Triển khai theo lựa chọn' : 'Xác nhận Deploy';
+    const close = () => dialog.close();
+    document.querySelector('#deploy-confirm-close').onclick = close;
+    document.querySelector('#deploy-confirm-cancel').onclick = close;
+    document.querySelector('#deploy-confirm-form').onsubmit = async event => {
+      event.preventDefault();
+      const overwriteFiles = [];
+      const skipFiles = [];
+      for (const [rel, sel] of decisionSelects.entries()) {
+        if (sel.value === 'overwrite') overwriteFiles.push(rel);
+        else skipFiles.push(rel);
+      }
+      for (const [rel, cb] of sendCheckboxes.entries()) {
+        if (!cb.checked) skipFiles.push(rel);
+      }
+      close();
+      await runConfirmedDeploy(projectDir, ftp, db, opts, {
+        previewId: report.previewId,
+        previewSnapshot: report.previewSnapshot,
+        overwriteFiles,
+        skipFiles
+      });
+    };
+    dialog.showModal();
+  }
+
+  async function runConfirmedDeploy(projectDir, ftp, db, opts, conflictDecisions = null) {
     const abortBtn = document.querySelector('#deploy-abort-btn');
     const prog = document.querySelector('#deploy-progress');
     const rollbackBtn = document.querySelector('#deploy-rollback-result-btn');
@@ -408,6 +667,7 @@
         ftpConfig: ftp,
         dbConfig: db,
         options: opts,
+        conflictDecisions,
         verifyUrlAfterDeploy: Boolean(ftp.demoUrl)
       }));
       if (res) {
@@ -422,12 +682,19 @@
           badge.className = 'status status--running';
         }
         renderSteps(res.steps || []);
+        const cs = res.conflictSummary;
         const lines = [
           `Phiên: ${res.deployId || '—'}`,
           `File đã upload: ${res.uploadedCount || 0}`,
           `Đã sao lưu trước ghi đè: ${res.overwrittenCount || 0} file · File mới: ${res.newCount || 0}`,
           `Thời gian: ${((res.durationMs || 0) / 1000).toFixed(1)}s`
         ];
+        if (cs?.enabled) {
+          lines.push(`Đối chiếu xung đột: giống host ${cs.skippedUnchanged?.length || 0} · bỏ qua ${cs.skippedByUser?.length || 0} · giữ host do xung đột ${cs.skippedConflicts?.length || 0} · bị chặn ${(cs.blockedFiles?.length || 0) + (cs.recheckBlockedFiles?.length || 0)}`);
+          if (cs.recheckBlockedFiles?.length) {
+            lines.push(`Đã chặn vì thay đổi sau khi xem trước: ${cs.recheckBlockedFiles.map(f => f.relPath).join(', ')}`);
+          }
+        }
         if (res.urlCheck) {
           lines.push(`Kiểm tra URL: ${res.urlCheck.ok ? 'OK' : 'LỖI'} (HTTP ${res.urlCheck.status || 0} · ${res.urlCheck.latencyMs || 0}ms)`);
         }
@@ -453,6 +720,13 @@
   }
 
   function init() {
+    document.querySelector('#deploy-go-settings')?.addEventListener('click', () => {
+      mystack.showView('settings');
+      mystack.modules.settings?.openTab('license');
+    });
+    document.querySelectorAll('[data-dp-tab]').forEach(btn => {
+      btn.addEventListener('click', () => switchDeployTab(btn.dataset.dpTab));
+    });
     document.querySelectorAll('[data-quick-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
         quickMode = btn.dataset.quickMode;
@@ -550,15 +824,22 @@
     });
     document.querySelector('#deploy-preview-btn')?.addEventListener('click', async () => {
       const projectDir = document.querySelector('#deploy-project-path').value;
+      const ftp = readFtp();
+      const db = readDb();
+      const opts = readOptions();
+      if (projectDir && ftp.host && ftp.user) {
+        await openDeployConfirmModal(projectDir, ftp, db, opts, { previewOnly: true });
+        return;
+      }
       const res = await mystack.invokeData(() => window.api.deployPreview({
         projectDir,
         profileId: document.querySelector('#deploy-profile-select').value,
-        options: readOptions()
+        options: opts
       }));
       const box = document.querySelector('#deploy-preview-box');
       if (!res || !box) return;
       box.hidden = false;
-      box.textContent = `Xem trước: ${res.uploadFiles || res.files?.length || 0} file (${mystack.formatBytes(res.uploadBytes || 0)}).\n`
+      box.textContent = `Xem trước cục bộ (chưa kết nối host): ${res.uploadFiles || res.files?.length || 0} file (${mystack.formatBytes(res.uploadBytes || 0)}).\n`
         + (res.files || []).slice(0, 40).map(f => f.path || f.relPath || f).join('\n');
     });
     document.querySelector('#deploy-test-btn')?.addEventListener('click', async () => {
@@ -566,9 +847,22 @@
       const res = await mystack.invokeData(() => window.api.deployTest(readFtp()));
       if (res) setNotice(`Kết nối thành công! Thư mục: ${res.pwd || '/'}`, false);
     });
-    document.querySelector('#deploy-browse-remote-btn')?.addEventListener('click', () => {
-      document.querySelector('#deploy-remote-browser').hidden = false;
-      loadRemote(document.querySelector('#deploy-remote-path').value || '/public_html');
+    document.querySelector('#deploy-scan-domains-btn')?.addEventListener('click', async () => {
+      const domains = await mystack.invokeData(() => window.api.deployRemoteScanDomains(readFtp()));
+      const chips = document.querySelector('#deploy-domain-chips');
+      if (!chips || !domains) return;
+      if (!domains.length) {
+        chips.hidden = true;
+        mystack.toast('Không tìm thấy domain nào trên host.', 'info');
+        return;
+      }
+      chips.hidden = false;
+      chips.replaceChildren(...domains.map(d => {
+        const btn = mystack.makeEl('button', 'preset-chip', d.label);
+        btn.type = 'button';
+        btn.addEventListener('click', () => loadRemote(d.path));
+        return btn;
+      }));
     });
     document.querySelector('#deploy-remote-up')?.addEventListener('click', () => {
       const parts = currentRemoteDir.split('/').filter(Boolean);
@@ -601,62 +895,7 @@
       const opts = readOptions();
       if (!projectDir) { setNotice('Vui lòng chọn dự án cần deploy.', true); return; }
       if (!ftp.host || !ftp.user) { setNotice('Vui lòng nhập Host và User trước khi deploy.', true); return; }
-
-      setNotice('Đang kiểm tra trực tiếp thay đổi trên hosting trước khi xác nhận…');
-      const live = await mystack.invokeData(() => window.api.deployCompareLive({
-        projectDir,
-        profileId: document.querySelector('#deploy-profile-select').value,
-        ftpConfig: ftp,
-        options: opts,
-        quickMode
-      }));
-      setNotice('');
-      if (!live) return;
-      renderLiveInspection(live);
-
-      const dialog = document.querySelector('#deploy-confirm-dialog');
-      document.querySelector('#deploy-confirm-meta').replaceChildren(
-        ...[
-          { label: 'Host', value: `${live.protocol.toUpperCase()} ${live.host}:${live.port}` },
-          { label: 'Môi trường', value: live.environment.toUpperCase() },
-          { label: 'Thư mục đích', value: live.remoteBase },
-          { label: 'Chế độ', value: opts.zipDeploy ? 'Nén ZIP' : 'Tải từng file' },
-          { label: 'Tổng số file tải lên', value: `${live.totalToUpload} (${mystack.formatBytes(live.totalBytes)})` }
-        ].map(row => {
-          const div = mystack.makeEl('div', 'check-row');
-          div.append(mystack.makeEl('span', 'job-row__meta', row.label), mystack.makeEl('strong', 'job-row__title', row.value));
-          return div;
-        })
-      );
-
-      const newCard = mystack.makeEl('div', 'panel');
-      const newHead = mystack.makeEl('header', 'panel__header');
-      newHead.append(mystack.makeEl('h3', 'panel__title', `File mới (${live.newFiles.length})`));
-      const newBody = mystack.makeEl('div', 'panel-body');
-      newBody.append(mystack.makeEl('pre', 'exec-log', live.newFiles.length ? live.newFiles.slice(0, 40).map(f => f.relPath).join('\n') : 'Không có file mới.'));
-      newCard.append(newHead, newBody);
-
-      const owCard = mystack.makeEl('div', 'panel');
-      const owHead = mystack.makeEl('header', 'panel__header');
-      owHead.append(mystack.makeEl('h3', 'panel__title', `File sắp ghi đè (${live.overwriteFiles.length})`));
-      const owBody = mystack.makeEl('div', 'panel-body');
-      owBody.append(mystack.makeEl('pre', 'exec-log', live.overwriteFiles.length ? live.overwriteFiles.slice(0, 40).map(f => f.relPath).join('\n') : 'Không có file ghi đè.'));
-      owCard.append(owHead, owBody);
-
-      document.querySelector('#deploy-confirm-db-note').textContent = opts.backupBeforeOverwrite
-        ? 'Hệ thống sẽ tải bản gốc trên host về máy trước khi ghi đè (để Rollback file). Rollback chỉ áp dụng cho file, KHÔNG hoàn tác cơ sở dữ liệu (DB).'
-        : 'Đang tắt sao lưu bản gốc trước khi ghi đè — phiên này sẽ không tạo bản Rollback trong MyStack (bạn có thể khôi phục mã nguồn qua Git).';
-
-      document.querySelector('#deploy-confirm-lists').replaceChildren(newCard, owCard);
-      const close = () => dialog.close();
-      document.querySelector('#deploy-confirm-close').onclick = close;
-      document.querySelector('#deploy-confirm-cancel').onclick = close;
-      document.querySelector('#deploy-confirm-form').onsubmit = async event => {
-        event.preventDefault();
-        close();
-        await runConfirmedDeploy(projectDir, ftp, db, opts);
-      };
-      dialog.showModal();
+      await openDeployConfirmModal(projectDir, ftp, db, opts, { previewOnly: false });
     });
     document.querySelector('#deploy-sync-db-btn')?.addEventListener('click', async () => {
       const res = await mystack.invokeData(() => window.api.deploySyncDb({
@@ -700,7 +939,8 @@
         document.querySelector('#deploy-progress-bar').value = Number(p.percent || 0);
       }
     });
+    switchDeployTab('run');
   }
 
-  mystack.modules.deploy = { init, initView, openForSite, refreshHistory, openRollbackModal };
+  mystack.modules.deploy = { init, initView, openForSite, refreshHistory, openRollbackModal, switchDeployTab };
 })();

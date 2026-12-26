@@ -286,7 +286,14 @@ class FtpClient {
 
   async listDir(remoteDir = '/') {
     const normalized = path.posix.normalize('/' + String(remoteDir || '/').replace(/\\/g, '/')).replace(/\/+$/, '') || '/';
-    await this.command(`CWD ${normalized}`);
+    try {
+      await this.command(`CWD ${normalized}`);
+    } catch (err) {
+      if (/^550\b/.test(String(err.message || ''))) {
+        err.notFound = true;
+      }
+      throw err;
+    }
     const dataSock = await this.openDataSocket();
     const listPromise = this.command('LIST');
     const chunks = [];
@@ -393,9 +400,16 @@ class FtpClient {
     const posixPath = path.posix.normalize('/' + String(remoteFilePath).replace(/\\/g, '/'));
     try {
       await this.command(`DELE ${posixPath}`);
-    } catch {
-      await this.command(`CWD ${path.posix.dirname(posixPath)}`);
-      await this.command(`DELE ${path.posix.basename(posixPath)}`);
+    } catch (err) {
+      try {
+        await this.command(`CWD ${path.posix.dirname(posixPath)}`);
+        await this.command(`DELE ${path.posix.basename(posixPath)}`);
+      } catch (innerErr) {
+        if (/^550\b/.test(String(innerErr.message || '')) || /^550\b/.test(String(err.message || ''))) {
+          innerErr.notFound = true;
+        }
+        throw innerErr;
+      }
     }
   }
 

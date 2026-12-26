@@ -20,9 +20,11 @@
 
   function renderQuickCommands() {
     const wrap = document.querySelector('#term-quick-commands');
+    const bar = document.querySelector('#term-quick-wrap');
     if (!wrap) return;
+    if (bar) bar.hidden = !quickCmds.length;
     wrap.replaceChildren(...quickCmds.map(q => {
-      const btn = mystack.makeEl('button', 'preset-chip', q.label);
+      const btn = mystack.makeEl('button', 'svc-config-chip', q.label);
       btn.type = 'button';
       btn.addEventListener('click', () => sendCommand(q.command));
       return btn;
@@ -31,10 +33,12 @@
 
   function renderTabs() {
     const wrap = document.querySelector('#term-tabs');
+    const emptyEl = document.querySelector('#term-tabs-empty');
     if (!wrap) return;
+    if (emptyEl) emptyEl.hidden = tabs.size > 0;
     wrap.replaceChildren(...[...tabs.values()].map(tab => {
       const el = mystack.makeEl('div', `term-tab${tab.id === activeTabId ? ' term-tab--active' : ''}`);
-      const label = mystack.makeEl('button', 'term-tab__close', tab.title);
+      const label = mystack.makeEl('button', 'term-tab__title', tab.title);
       label.type = 'button';
       label.addEventListener('click', () => { activeTabId = tab.id; renderTabs(); renderOutput(); });
       const close = mystack.makeEl('button', 'term-tab__close', '×');
@@ -53,7 +57,7 @@
     const out = document.querySelector('#term-output');
     if (!out) return;
     const tab = tabs.get(activeTabId);
-    out.textContent = tab ? (tab.output || 'Phiên terminal sẵn sàng.\n') : 'Nhấn "+ Tab mới" để mở phiên terminal.';
+    out.textContent = tab ? (tab.output || 'Phiên terminal sẵn sàng.\n') : 'Nhấn "+ Tab" để mở phiên terminal.';
     out.scrollTop = out.scrollHeight;
   }
 

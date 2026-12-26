@@ -51,6 +51,14 @@
   function populateServices(data) {
     const select = document.querySelector('#logs-service');
     if (!select || !data?.services) return;
+    if (!data.services.length) {
+      const opt = mystack.makeEl('option', 'field__option', '-- Chưa có dịch vụ --');
+      opt.value = '';
+      opt.disabled = true;
+      opt.selected = true;
+      select.replaceChildren(opt);
+      return;
+    }
     const prev = select.value;
     select.replaceChildren(...data.services.map(s => {
       const opt = mystack.makeEl('option', 'field__option', s.name);
@@ -84,7 +92,11 @@
     document.querySelector('#log-pause')?.addEventListener('click', () => {
       mystack.state.logPaused = !mystack.state.logPaused;
       document.querySelector('#log-pause').textContent = mystack.state.logPaused ? 'Tiếp tục' : 'Tạm dừng';
-      document.querySelector('#log-status').textContent = mystack.state.logPaused ? 'Đã tạm dừng' : 'Trực tiếp';
+      const statusEl = document.querySelector('#log-status');
+      if (statusEl) {
+        statusEl.textContent = mystack.state.logPaused ? 'Đã tạm dừng' : 'Trực tiếp';
+        statusEl.className = `status ${mystack.state.logPaused ? 'status--installed' : 'status--running'}`;
+      }
       syncPolling();
     });
     document.querySelector('#clear-logs')?.addEventListener('click', async () => {

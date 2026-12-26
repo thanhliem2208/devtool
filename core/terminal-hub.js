@@ -39,18 +39,24 @@ function saveTerminalCommands(file, data) {
   return next;
 }
 
-function createSession({ id, siteName, shellType = 'powershell', paths, settings, services, onOutput, onExit }) {
+function createSession({ id, siteName, shellType = 'powershell', strictSitePhp = false, paths, settings, services, onOutput, onExit }) {
   if (!id) throw new Error('Thiếu mã phiên terminal.');
   closeSession(id);
 
   let cwd = paths.www;
   let env = { ...process.env };
+  let phpId = '';
+  let phpExe = '';
   if (siteName) {
     try {
       const prepared = prepareTerminal(paths, settings, services, siteName);
       cwd = prepared.cwd;
       env = prepared.env;
-    } catch {}
+      phpId = prepared.phpId || '';
+      phpExe = prepared.phpExe || '';
+    } catch (err) {
+      if (strictSitePhp) throw err;
+    }
   }
 
   const isPs = shellType !== 'cmd';
@@ -68,7 +74,7 @@ function createSession({ id, siteName, shellType = 'powershell', paths, settings
     stdio: ['pipe', 'pipe', 'pipe']
   });
 
-  sessions.set(id, { id, siteName, shellType, child, cwd });
+  sessions.set(id, { id, siteName, shellType, child, cwd, phpId, phpExe });
   child.stdout.on('data', chunk => onOutput?.({ id, stream: 'stdout', data: chunk.toString('utf8') }));
   child.stderr.on('data', chunk => onOutput?.({ id, stream: 'stderr', data: chunk.toString('utf8') }));
   child.once('exit', code => {
@@ -81,7 +87,7 @@ function createSession({ id, siteName, shellType = 'powershell', paths, settings
     onExit?.({ id, code: -1 });
   });
 
-  return { id, siteName, shellType, cwd, pid: child.pid };
+  return { id, siteName, shellType, cwd, pid: child.pid, phpId, phpExe };
 }
 
 function writeSession(id, input) {

@@ -621,10 +621,7 @@ function registerIpc() {
     const error = shell.openPath(siteDirectory(name));
     return error.then(message => { if (message) throw new Error(message); });
   }));
-  ipcMain.handle('terminal:open', respond(name => {
-    if (manager.children.size) throw new Error('Dừng các dịch vụ trước khi mở terminal.');
-    return getTerminal().openTerminal(paths, settings, services, name);
-  }));
+  ipcMain.handle('terminal:open', respond(name => getTerminal().openTerminal(paths, settings, services, name)));
   ipcMain.handle('database:list', respond(() => databaseApi().list()));
   ipcMain.handle('database:exists', respond(value => databaseApi().exists(value?.name)));
   ipcMain.handle('database:create', respond(value => exclusive(async () => (await databaseApi().create(value?.name)).trim())));
@@ -913,6 +910,8 @@ function registerIpc() {
             databaseApi: opts.exportDb && opts.localDbName ? databaseApi() : null,
             backupsDir: paths.backups,
             deployBackupsDir: paths.deployBackups,
+            baselinesDir: paths.deployBaselines,
+            conflictDecisions: isRecord(req.conflictDecisions) ? req.conflictDecisions : null,
             manifestsDir: path.join(paths.data, 'deploy-manifests'),
             profileId: typeof req.profileId === 'string' ? req.profileId : '',
             clientExe,
@@ -1111,7 +1110,11 @@ function registerIpc() {
     requireVip,
     saveSettings,
     jobQueue,
-    backupScheduler
+    backupScheduler,
+    startService,
+    applySiteConfig,
+    isInstalled,
+    getTerminal
   });
 }
 function syncLoginItem(enabled) {

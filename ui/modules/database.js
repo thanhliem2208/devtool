@@ -4,7 +4,9 @@
 
   function switchSubTab(tab) {
     document.querySelectorAll('[data-db-tab]').forEach(btn => {
-      btn.classList.toggle('sub-tab--active', btn.dataset.dbTab === tab);
+      const active = btn.dataset.dbTab === tab;
+      btn.classList.toggle('sub-tab--active', active);
+      btn.setAttribute('aria-selected', String(active));
     });
     ['list', 'sql', 'compare', 'replace', 'history'].forEach(key => {
       const panel = document.querySelector(`#db-panel-${key}`);
@@ -17,6 +19,14 @@
     ['#sql-editor-db', '#db-cmp-a', '#db-cmp-b', '#db-rep-db'].forEach(sel => {
       const el = document.querySelector(sel);
       if (!el) return;
+      if (!list.length) {
+        const opt = mystack.makeEl('option', 'field__option', '-- Chưa có database --');
+        opt.value = '';
+        opt.disabled = true;
+        opt.selected = true;
+        el.replaceChildren(opt);
+        return;
+      }
       const prev = el.value;
       el.replaceChildren(...list.map(name => Object.assign(mystack.makeEl('option', 'field__option', name), { value: name })));
       if (list.includes(prev)) el.value = prev;
@@ -71,20 +81,36 @@
     dialog.showModal();
   }
 
-  function renderList() {
+  function renderList(emptyReason = '') {
     const tbody = document.querySelector('#database-list');
+    const emptyEl = document.querySelector('#db-empty');
+    const emptyText = document.querySelector('#db-empty-text');
+    const tableWrap = document.querySelector('#db-table-wrap');
     if (!tbody) return;
+    const allItems = mystack.state.databasesDetailed || [];
     const query = (document.querySelector('#database-search')?.value || '').trim().toLowerCase();
     const orphanOnly = Boolean(document.querySelector('#database-orphan-only')?.checked);
     const links = linkedProjectsMap();
-    const items = (mystack.state.databasesDetailed || []).filter(db => {
+    const items = allItems.filter(db => {
       if (query && !db.name.toLowerCase().includes(query)) return false;
       if (orphanOnly && (db.isSystem || (links[db.name] && links[db.name].length))) return false;
       return true;
     });
     document.querySelector('#databases-count').textContent = String(items.length);
-    const port = mystack.state.current?.settings?.apachePort || 80;
+    const hasItems = items.length > 0;
+    if (emptyEl) emptyEl.hidden = hasItems;
+    if (tableWrap) tableWrap.hidden = !hasItems;
+    if (!hasItems) {
+      if (emptyText) {
+        if (emptyReason) emptyText.textContent = emptyReason;
+        else if (allItems.length > 0 && (query || orphanOnly)) emptyText.textContent = 'Không có database phù hợp';
+        else emptyText.textContent = 'Chưa có database';
+      }
+      tbody.replaceChildren();
+      return;
+    }
 
+    const port = mystack.state.current?.settings?.apachePort || 80;
     tbody.replaceChildren(...items.map(db => {
       const tr = mystack.makeEl('tr', 'data-table__row');
       const nameCell = mystack.makeEl('th', 'data-table__cell');
@@ -103,7 +129,7 @@
       } else if (db.isSystem) {
         linkCell.append(mystack.makeEl('span', 'tag-badge', 'Hệ thống'));
       } else {
-        linkCell.append(mystack.makeEl('span', 'tag-badge tag-badge--warning', 'Chưa gắn dự án'));
+        linkCell.append(mystack.makeEl('span', 'tag-badge tag-badge--warning', 'Chưa gắn'));
       }
 
       const sizeCell = mystack.makeEl('td', 'data-table__cell');
@@ -111,6 +137,7 @@
 
       const actCell = mystack.makeEl('td', 'data-table__cell data-table__cell--actions');
       const pma = mystack.button('phpMyAdmin', () => mystack.request(() => window.api.openUrl(`http://127.0.0.1:${port}/phpmyadmin/index.php?route=/database/structure&db=${encodeURIComponent(db.name)}`)), false, 'quiet');
+      pma.classList.add('button--compact');
       const expBtn = mystack.button('Export', () => {
         mystack.dropdown.openForButton(expBtn, [
           { label: 'Cấu trúc + Dữ liệu', action: () => mystack.request(() => window.api.exportDatabase(db.name, 'both'), `Đã export ${db.name}.`) },
@@ -118,26 +145,34 @@
           { label: 'Chỉ dữ liệu (Data)', action: () => mystack.request(() => window.api.exportDatabase(db.name, 'data'), `Đã export data ${db.name}.`) }
         ]);
       }, false, 'quiet');
-      const cloneBtn = mystack.button('Clone', () => {
-        mystack.modal.promptText({
-          title: `Clone database ${db.name}`,
-          label: 'Tên database mới',
-          defaultValue: `${db.name}_copy`,
-          confirmLabel: 'Clone',
-          onSubmit: async target => {
-            await mystack.mutate(() => window.api.cloneDatabase(db.name, target), `Đã clone thành ${target}.`);
-            loadDatabases();
-          }
-        });
+      expBtn.classList.add('button--compact');
+      const moreBtn = mystack.button('⋯', () => {
+        const menuItems = [
+          { label: 'Clone', action: () => {
+            mystack.modal.promptText({
+              title: `Clone database ${db.name}`,
+              label: 'Tên database mới',
+              defaultValue: `${db.name}_copy`,
+              confirmLabel: 'Clone',
+              onSubmit: async target => {
+                await mystack.mutate(() => window.api.cloneDatabase(db.name, target), `Đã clone thành ${target}.`);
+                loadDatabases();
+              }
+            });
+          } },
+          { label: 'Phục hồi (.sql)', action: async () => {
+            const sqlPath = await mystack.invokeData(() => window.api.pickSql());
+            if (sqlPath) openSafeRestoreDialog(db.name, sqlPath);
+          } }
+        ];
+        if (!db.isSystem) {
+          menuItems.push({ separator: true }, { label: 'Xóa', danger: true, action: () => openDropDbDialog(db.name) });
+        }
+        mystack.dropdown.openForButton(moreBtn, menuItems);
       }, false, 'quiet');
-      const restoreBtn = mystack.button('Phục hồi', async () => {
-        const sqlPath = await mystack.invokeData(() => window.api.pickSql());
-        if (sqlPath) openSafeRestoreDialog(db.name, sqlPath);
-      }, false, 'quiet');
-      actCell.append(pma, expBtn, cloneBtn, restoreBtn);
-      if (!db.isSystem) {
-        actCell.append(mystack.button('Xóa', () => openDropDbDialog(db.name), false, 'quiet'));
-      }
+      moreBtn.classList.add('button--compact');
+      moreBtn.setAttribute('aria-label', `Thêm thao tác cho ${db.name}`);
+      actCell.append(pma, expBtn, moreBtn);
       tr.append(nameCell, linkCell, sizeCell, actCell);
       return tr;
     }));
@@ -157,27 +192,35 @@
         errEl.textContent = res?.error || 'Chưa kết nối được máy chủ database.';
         errEl.hidden = false;
       }
-      if (summary) summary.textContent = 'Hãy khởi động máy chủ database.';
+      mystack.state.databasesDetailed = [];
+      mystack.state.databases = [];
+      if (summary) summary.textContent = 'Chưa kết nối';
+      document.querySelector('#databases-count').textContent = '0';
+      populateDbSelects([]);
+      renderList('Khởi động máy chủ database để quản lý');
       return;
     }
     mystack.state.databasesDetailed = res.data || [];
     mystack.state.databases = mystack.state.databasesDetailed.map(d => d.name);
-    if (summary) summary.textContent = `${mystack.state.databases.length} database sẵn sàng.`;
+    if (summary) summary.textContent = `${mystack.state.databases.length} database`;
     populateDbSelects(mystack.state.databases);
     renderList();
   }
 
   async function loadHistory() {
     const list = document.querySelector('#db-history-list');
+    const emptyEl = document.querySelector('#db-history-empty');
     if (!list) return;
     const res = await window.api.databaseHistory(40).catch(() => null);
     const items = res?.ok ? res.data : [];
     if (!items.length) {
-      const li = mystack.makeEl('li', 'activity-item');
-      li.append(mystack.makeEl('span', 'activity-item__meta', 'Chưa có lịch sử import/export.'));
-      list.replaceChildren(li);
+      if (emptyEl) emptyEl.hidden = false;
+      list.hidden = true;
+      list.replaceChildren();
       return;
     }
+    if (emptyEl) emptyEl.hidden = true;
+    list.hidden = false;
     list.replaceChildren(...items.map(it => {
       const li = mystack.makeEl('li', 'activity-item');
       const body = mystack.makeEl('div', 'activity-item__body');
@@ -196,8 +239,8 @@
     });
     document.querySelector('#database-refresh')?.addEventListener('click', loadDatabases);
     document.querySelector('#database-open-backups')?.addEventListener('click', () => mystack.request(() => window.api.openPath('backups')));
-    document.querySelector('#database-search')?.addEventListener('input', renderList);
-    document.querySelector('#database-orphan-only')?.addEventListener('change', renderList);
+    document.querySelector('#database-search')?.addEventListener('input', () => renderList());
+    document.querySelector('#database-orphan-only')?.addEventListener('change', () => renderList());
     document.querySelector('#database-create')?.addEventListener('submit', async event => {
       event.preventDefault();
       const name = document.querySelector('#database-name').value.trim();

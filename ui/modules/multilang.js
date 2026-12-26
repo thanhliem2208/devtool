@@ -58,18 +58,28 @@
     }));
   }
 
+  function syncChipActive() {
+    const cur = mlTargetLang();
+    document.querySelectorAll('#ml-target-chips .lang-chip').forEach(btn => {
+      btn.classList.toggle('lang-chip--active', btn.dataset.langKey === cur);
+    });
+  }
+
   function renderChips() {
     const wrap = document.querySelector('#ml-target-chips');
     if (!wrap) return;
     wrap.replaceChildren(...targetPresets.map(p => {
       const btn = mystack.makeEl('button', 'lang-chip', p.label);
       btn.type = 'button';
+      btn.dataset.langKey = p.key;
       btn.addEventListener('click', () => {
         document.querySelector('#ml-target-input').value = p.key;
+        syncChipActive();
         renderPreview();
       });
       return btn;
     }));
+    syncChipActive();
   }
 
   function renderPreview() {
@@ -84,14 +94,15 @@
   function renderTables() {
     const body = document.querySelector('#ml-tables-body');
     const count = document.querySelector('#ml-tables-count');
+    const emptyEl = document.querySelector('#ml-tables-empty');
+    const wrapEl = document.querySelector('#ml-tables-wrap');
     if (!body) return;
     if (count) count.textContent = `${mlSelected.size}/${mlTables.length}`;
-    if (!mlTables.length) {
-      const tr = mystack.makeEl('tr', 'data-table__row');
-      const td = mystack.makeEl('td', 'data-table__cell', 'Chưa quét được bảng đa ngôn ngữ nào.');
-      td.colSpan = 5;
-      tr.append(td);
-      body.replaceChildren(tr);
+    const hasTables = mlTables.length > 0;
+    if (emptyEl) emptyEl.hidden = hasTables;
+    if (wrapEl) wrapEl.hidden = !hasTables;
+    if (!hasTables) {
+      body.replaceChildren();
       return;
     }
     body.replaceChildren(...mlTables.map(t => {
@@ -151,7 +162,7 @@
     const prev = sel.value;
     const sites = mystack.state.current?.sites || [];
     sel.replaceChildren(
-      Object.assign(mystack.makeEl('option', 'field__option', '-- Không cập nhật file config/app.php --'), { value: '' }),
+      Object.assign(mystack.makeEl('option', 'field__option', '-- Không đồng bộ --'), { value: '' }),
       ...sites.map(s => Object.assign(mystack.makeEl('option', 'field__option', `${s.name} (${s.directory})`), { value: s.directory }))
     );
     if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
@@ -161,6 +172,7 @@
     populateSites();
     renderChips();
     renderPreview();
+    renderTables();
     if (!mlDatabases.length) await loadDbs();
   }
 
@@ -185,11 +197,22 @@
       mlSourceCustom = !mlSourceCustom;
       document.querySelector('#ml-source-select').hidden = mlSourceCustom;
       document.querySelector('#ml-source-input').hidden = !mlSourceCustom;
+      document.querySelector('#ml-source-mode-toggle').textContent = mlSourceCustom ? 'Chọn sẵn' : 'Tự nhập';
       renderPreview();
     });
     document.querySelector('#ml-source-select')?.addEventListener('change', renderPreview);
     document.querySelector('#ml-source-input')?.addEventListener('input', renderPreview);
-    document.querySelector('#ml-target-input')?.addEventListener('input', renderPreview);
+    document.querySelector('#ml-target-input')?.addEventListener('input', () => {
+      syncChipActive();
+      renderPreview();
+    });
+    document.addEventListener('click', event => {
+      const box = document.querySelector('#ml-db-combobox');
+      const menu = document.querySelector('#ml-db-menu');
+      if (box && menu && !menu.hidden && !box.contains(event.target)) {
+        menu.hidden = true;
+      }
+    });
     document.querySelector('#ml-select-all')?.addEventListener('click', () => { mlSelected = new Set(mlTables.map(t => t.table)); renderTables(); });
     document.querySelector('#ml-deselect-all')?.addEventListener('click', () => { mlSelected.clear(); renderTables(); });
 

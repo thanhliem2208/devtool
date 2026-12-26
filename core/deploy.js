@@ -7,6 +7,17 @@ const { spawn, execFile, execFileSync } = require('node:child_process');
 const { FtpClient } = require('./ftp');
 const { SftpClient } = require('./sftp');
 const { backupFilename } = require('./database');
+const {
+  resolveTargetPort,
+  loadBaseline,
+  updateBaselineEntries,
+  syncBaselineAfterRollback,
+  computeOutgoingPayload,
+  classifyThreeWay,
+  fetchRemoteStatesForFiles,
+  inspectDeployConflicts,
+  getPreviewFileDiff
+} = require('./deploy-conflicts');
 
 function createRemoteClient(ftpConfig = {}, clientFactory = null) {
   if (typeof clientFactory === 'function') {
@@ -1332,7 +1343,16 @@ async function inspectRemoteFiles(client, remoteBase, files = []) {
   return { newFiles, overwriteFiles };
 }
 
-async function inspectRemoteChanges({ projectDir, ftpConfig = {}, options = {}, profileId = '', manifestsDir = '', clientFactory = null }) {
+async function inspectRemoteChanges({
+  projectDir,
+  ftpConfig = {},
+  dbConfig = {},
+  options = {},
+  profileId = '',
+  manifestsDir = '',
+  baselinesDir = '',
+  clientFactory = null
+}) {
   const opts = normalizeDeployOptions(options);
   const { files: allFiles } = collectUploadFiles(projectDir, {
     includeVendor: opts.includeVendor,
@@ -1349,23 +1369,122 @@ async function inspectRemoteChanges({ projectDir, ftpConfig = {}, options = {}, 
   try {
     await client.connect();
     await client.ensureDir(remoteBase);
-    const { newFiles, overwriteFiles } = await inspectRemoteFiles(client, remoteBase, toUpload);
+    let newFiles = [];
+    let overwriteFiles = [];
+    let conflictReport = null;
+    if (baselinesDir) {
+      const inspected = await inspectDeployConflicts({
+        client,
+        projectDir,
+        ftpConfig,
+        dbConfig: normalizeDbConfig(dbConfig),
+        options: opts,
+        files: toUpload,
+        baselinesDir,
+        transformEnvContent
+      });
+      conflictReport = {
+        previewId: inspected.previewId,
+        target: inspected.target,
+        hasBaseline: inspected.hasBaseline,
+        summary: inspected.summary,
+        items: inspected.items,
+        previewSnapshot: inspected.previewSnapshot
+      };
+      for (const item of inspected.items) {
+        if (item.remoteExists) {
+          overwriteFiles.push({
+            relPath: item.relPath,
+            localSize: item.localSize,
+            remoteSize: item.remoteSize,
+            remoteModified: item.remoteModified,
+            conflictStatus: item.status
+          });
+        } else {
+          newFiles.push({
+            relPath: item.relPath,
+            localSize: item.localSize,
+            conflictStatus: item.status
+          });
+        }
+      }
+    } else {
+      const listed = await inspectRemoteFiles(client, remoteBase, toUpload);
+      newFiles = listed.newFiles.map(({ relPath, localSize }) => ({ relPath, localSize }));
+      overwriteFiles = listed.overwriteFiles.map(({ relPath, localSize, remoteSize, remoteModified }) => ({ relPath, localSize, remoteSize, remoteModified }));
+    }
     return {
       source: 'remote_live',
       host: String(ftpConfig.host || ''),
       protocol: String(ftpConfig.protocol || 'ftp').toLowerCase(),
-      port: Number(ftpConfig.port) || (String(ftpConfig.protocol || '').toLowerCase() === 'sftp' ? 22 : 21),
+      port: resolveTargetPort(ftpConfig),
       environment: String(ftpConfig.environment || 'demo'),
       remoteBase,
       totalToUpload: toUpload.length,
       totalBytes: toUpload.reduce((sum, f) => sum + Number(f.size || 0), 0),
-      newFiles: newFiles.map(({ relPath, localSize }) => ({ relPath, localSize })),
-      overwriteFiles: overwriteFiles.map(({ relPath, localSize, remoteSize, remoteModified }) => ({ relPath, localSize, remoteSize, remoteModified })),
-      manifestDiff
+      newFiles,
+      overwriteFiles,
+      manifestDiff,
+      conflictReport
     };
   } finally {
     await client.close().catch(() => {});
   }
+}
+
+async function inspectDeployConflictsLive({
+  projectDir,
+  ftpConfig = {},
+  dbConfig = {},
+  options = {},
+  profileId = '',
+  manifestsDir = '',
+  baselinesDir = '',
+  clientFactory = null
+}) {
+  const opts = normalizeDeployOptions(options);
+  const { files: allFiles } = collectUploadFiles(projectDir, {
+    includeVendor: opts.includeVendor,
+    skipThumbsCache: opts.skipThumbsCache,
+    excludePatterns: opts.excludePatterns
+  });
+  const modeFiltered = filterByQuickMode(allFiles, opts.quickMode || 'full');
+  const mFile = manifestsDir ? manifestFilePath(manifestsDir, profileId || ftpConfig.id || ftpConfig.host, projectDir) : '';
+  const manifest = mFile ? loadManifest(mFile) : {};
+  const { toUpload } = filterFilesForDeploy(modeFiltered, manifest, projectDir, opts);
+  const remoteBase = normalizeRemotePosix(ftpConfig.remotePath, '/public_html');
+  const client = createRemoteClient(ftpConfig, clientFactory);
+  try {
+    await client.connect();
+    await client.ensureDir(remoteBase);
+    const inspected = await inspectDeployConflicts({
+      client,
+      projectDir,
+      ftpConfig,
+      dbConfig: normalizeDbConfig(dbConfig),
+      options: opts,
+      files: toUpload,
+      baselinesDir,
+      transformEnvContent
+    });
+    return {
+      previewId: inspected.previewId,
+      target: inspected.target,
+      protocol: String(ftpConfig.protocol || 'ftp').toLowerCase(),
+      hasBaseline: inspected.hasBaseline,
+      totalFiles: toUpload.length,
+      totalBytes: toUpload.reduce((sum, f) => sum + Number(f.size || 0), 0),
+      summary: inspected.summary,
+      items: inspected.items,
+      previewSnapshot: inspected.previewSnapshot
+    };
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
+function getConflictFileDiff(previewId, relPath) {
+  return getPreviewFileDiff(previewId, relPath);
 }
 
 async function backupRemoteFilesBeforeOverwrite({
@@ -1380,10 +1499,38 @@ async function backupRemoteFilesBeforeOverwrite({
   dbTouched = false,
   toUpload = [],
   backupsDir,
+  prefetchedRemoteBuffers = null,
   signal = null,
   onProgress = null
 }) {
-  const { newFiles, overwriteFiles } = await inspectRemoteFiles(client, remoteBase, toUpload);
+  let newFiles = [];
+  let overwriteFiles = [];
+  if (prefetchedRemoteBuffers instanceof Map) {
+    for (const file of toUpload) {
+      const rel = String(file.relativePosix || file.relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!rel) continue;
+      const pref = prefetchedRemoteBuffers.get(rel);
+      if (pref && Buffer.isBuffer(pref.buffer)) {
+        overwriteFiles.push({
+          relPath: rel,
+          localPath: file.localPath || '',
+          localSize: Number(file.size || 0),
+          remoteSize: pref.size,
+          remoteModified: pref.remoteModified || ''
+        });
+      } else {
+        newFiles.push({
+          relPath: rel,
+          localPath: file.localPath || '',
+          localSize: Number(file.size || 0)
+        });
+      }
+    }
+  } else {
+    const inspected = await inspectRemoteFiles(client, remoteBase, toUpload);
+    newFiles = inspected.newFiles;
+    overwriteFiles = inspected.overwriteFiles;
+  }
   const deployBackupDir = path.join(backupsDir, deployId);
   const filesDir = path.join(deployBackupDir, 'files');
   const metaPath = path.join(deployBackupDir, 'backup-meta.json');
@@ -1394,18 +1541,31 @@ async function backupRemoteFilesBeforeOverwrite({
     for (let i = 0; i < overwriteFiles.length; i += 1) {
       checkAborted(signal);
       const item = overwriteFiles[i];
-      const remoteFile = path.posix.join(remoteBase, item.relPath);
-      onProgress?.({
-        stage: 'backup_remote',
-        message: `Đang sao lưu bản gốc trên host (${i + 1}/${overwriteFiles.length}): ${item.relPath}`,
-        percent: 12 + Math.round(((i + 1) / Math.max(1, overwriteFiles.length)) * 8)
-      });
-      const buf = await client.downloadBuffer(remoteFile);
-      if (!Buffer.isBuffer(buf)) {
-        throw new Error(`Dữ liệu tải về không hợp lệ cho tệp ${item.relPath}.`);
-      }
-      if (item.remoteSize > 0 && buf.length !== item.remoteSize) {
-        throw new Error(`Kích thước bản sao lưu không khớp (${buf.length}/${item.remoteSize} byte) cho tệp ${item.relPath}.`);
+      const pref = prefetchedRemoteBuffers instanceof Map ? prefetchedRemoteBuffers.get(item.relPath) : null;
+      let buf;
+      let remoteModified = item.remoteModified || '';
+      if (pref && Buffer.isBuffer(pref.buffer)) {
+        buf = pref.buffer;
+        remoteModified = pref.remoteModified || remoteModified;
+        onProgress?.({
+          stage: 'backup_remote',
+          message: `Đang sao lưu bản gốc đã tải (${i + 1}/${overwriteFiles.length}): ${item.relPath}`,
+          percent: 12 + Math.round(((i + 1) / Math.max(1, overwriteFiles.length)) * 8)
+        });
+      } else {
+        const remoteFile = path.posix.join(remoteBase, item.relPath);
+        onProgress?.({
+          stage: 'backup_remote',
+          message: `Đang sao lưu bản gốc trên host (${i + 1}/${overwriteFiles.length}): ${item.relPath}`,
+          percent: 12 + Math.round(((i + 1) / Math.max(1, overwriteFiles.length)) * 8)
+        });
+        buf = await client.downloadBuffer(remoteFile);
+        if (!Buffer.isBuffer(buf)) {
+          throw new Error(`Dữ liệu tải về không hợp lệ cho tệp ${item.relPath}.`);
+        }
+        if (item.remoteSize > 0 && buf.length !== item.remoteSize) {
+          throw new Error(`Kích thước bản sao lưu không khớp (${buf.length}/${item.remoteSize} byte) cho tệp ${item.relPath}.`);
+        }
       }
       const backupFile = path.join('files', item.relPath);
       const fullBackupPath = path.join(deployBackupDir, backupFile);
@@ -1419,8 +1579,8 @@ async function backupRemoteFilesBeforeOverwrite({
         relPath: item.relPath,
         backupFile: backupFile.replace(/\\/g, '/'),
         size: buf.length,
-        sha256: sha256Buffer(buf),
-        remoteModified: item.remoteModified || ''
+        sha256: pref?.sha256 || sha256Buffer(buf),
+        remoteModified
       });
     }
   } catch (err) {
@@ -1481,6 +1641,8 @@ async function deployProject({
   databaseApi,
   backupsDir,
   deployBackupsDir = '',
+  baselinesDir = '',
+  conflictDecisions = null,
   deployId = '',
   manifestsDir = '',
   profileId = '',
@@ -1495,16 +1657,34 @@ async function deployProject({
   const opts = normalizeDeployOptions(options);
   const normDb = normalizeDbConfig(dbConfig);
   const remoteBase = normalizeRemotePosix(ftpConfig.remotePath, '/public_html');
+  const conflictGuardActive = Boolean(baselinesDir) && opts.conflictProtection !== false;
+  const baselineTarget = {
+    projectDir,
+    host: ftpConfig.host || '',
+    port: resolveTargetPort(ftpConfig),
+    remoteBase,
+    environment: ftpConfig.environment || 'demo'
+  };
   let exportedSqlFile = '';
   let remoteSqlPath = '';
   let dbImportResult = null;
   let cacheClearResult = null;
   let urlCheck = null;
   let backupInfo = null;
+  let prefetchedRemoteBuffers = null;
   const steps = [];
   const uploadedList = [];
   const failedFiles = [];
   const deployedHashes = {};
+  const uploadedMetaMap = {};
+  const conflictSummary = {
+    enabled: conflictGuardActive,
+    skippedUnchanged: [],
+    skippedByUser: [],
+    skippedConflicts: [],
+    blockedFiles: [],
+    recheckBlockedFiles: []
+  };
   const recordStep = (id, status, detail = '') => {
     steps.push({ id, status, detail: String(detail || ''), at: new Date().toISOString() });
   };
@@ -1535,17 +1715,113 @@ async function deployProject({
 
     const mFile = manifestsDir ? manifestFilePath(manifestsDir, profileId || ftpConfig.id || ftpConfig.host, projectDir) : '';
     const prevManifest = mFile ? loadManifest(mFile) : {};
-    const { toUpload, skippedCount } = filterFilesForDeploy(modeFiles, prevManifest, projectDir, opts);
-    recordStep('scan', 'ok', `${toUpload.length} tệp cần tải (bỏ qua ${skippedCount})`);
-
-    const shouldUploadSqlOnly = Boolean(exportedSqlFile && !opts.autoImportDb && opts.uploadSql !== false);
-    const totalFiles = toUpload.length + (shouldUploadSqlOnly ? 1 : 0);
+    const filteredResult = filterFilesForDeploy(modeFiles, prevManifest, projectDir, opts);
+    let toUpload = filteredResult.toUpload;
+    const skippedCount = filteredResult.skippedCount;
+    recordStep('scan', 'ok', `${toUpload.length} tệp cần kiểm tra (bỏ qua ${skippedCount})`);
 
     checkAborted(signal);
     onProgress?.({ stage: 'connect', message: `Đang kết nối ${String(ftpConfig.protocol || 'ftp').toUpperCase()} ${ftpConfig.host}…`, percent: 12 });
     await client.connect();
     await client.ensureDir(remoteBase);
     recordStep('connect', 'ok', `${ftpConfig.host}:${remoteBase}`);
+
+    if (conflictGuardActive && toUpload.length > 0) {
+      const skipSet = new Set((conflictDecisions?.skipFiles || []).map(p => String(p).replace(/\\/g, '/').replace(/^\/+/, '')));
+      const overwriteSet = new Set((conflictDecisions?.overwriteFiles || []).map(p => String(p).replace(/\\/g, '/').replace(/^\/+/, '')));
+      const previewSnapshot = conflictDecisions?.previewSnapshot && typeof conflictDecisions.previewSnapshot === 'object'
+        ? conflictDecisions.previewSnapshot
+        : null;
+
+      const candidateFiles = [];
+      for (const f of toUpload) {
+        if (skipSet.has(f.relativePosix)) {
+          conflictSummary.skippedByUser.push({ relPath: f.relativePosix, reason: 'Người dùng chọn bỏ qua.' });
+        } else {
+          candidateFiles.push(f);
+        }
+      }
+
+      if (candidateFiles.length > 0) {
+        onProgress?.({ stage: 'conflict_check', message: `Đang đối chiếu xung đột cho ${candidateFiles.length} tệp…`, percent: 14 });
+        const baseline = loadBaseline(baselinesDir, baselineTarget);
+        const fetched = await fetchRemoteStatesForFiles(client, remoteBase, candidateFiles, { signal });
+        prefetchedRemoteBuffers = fetched.prefetchedRemoteBuffers;
+
+        const approved = [];
+        for (const f of candidateFiles) {
+          const rel = f.relativePosix;
+          const outgoing = computeOutgoingPayload(f, {
+            projectDir,
+            ftpConfig,
+            dbConfig: normDb,
+            options: opts,
+            transformEnvContent
+          });
+          const remote = fetched.states.get(rel) || {
+            remoteKnown: false,
+            remoteExists: false,
+            sha256: '',
+            error: 'Không xác định được trạng thái trên host.'
+          };
+          const baselineEntry = baseline.files[rel] || null;
+          const verdict = classifyThreeWay({
+            localOk: outgoing.ok,
+            localError: outgoing.error,
+            outgoingSha256: outgoing.ok ? outgoing.sha256 : '',
+            remoteKnown: remote.remoteKnown,
+            remoteExists: remote.remoteExists,
+            remoteSha256: remote.sha256,
+            remoteError: remote.error,
+            baselineEntry
+          });
+
+          if (verdict.status === 'unreadable' || verdict.status === 'unknown') {
+            conflictSummary.blockedFiles.push({ relPath: rel, status: verdict.status, reason: verdict.reason });
+            continue;
+          }
+
+          if (previewSnapshot && Object.hasOwn(previewSnapshot, rel)) {
+            const snap = previewSnapshot[rel];
+            const remoteChanged = Boolean(remote.remoteExists) !== Boolean(snap.remoteExists)
+              || String(remote.sha256 || '') !== String(snap.remoteSha256 || '');
+            const localChanged = String(outgoing.sha256 || '') !== String(snap.outgoingSha256 || '');
+            if (remoteChanged || localChanged) {
+              const reason = remoteChanged && localChanged
+                ? 'Cả bản local và host đều đã thay đổi sau lúc xem trước.'
+                : remoteChanged
+                  ? 'File trên host đã thay đổi sau lúc xem trước.'
+                  : 'File local đã thay đổi sau lúc xem trước.';
+              conflictSummary.recheckBlockedFiles.push({ relPath: rel, status: 'changed_after_preview', reason });
+              continue;
+            }
+          }
+
+          if (verdict.status === 'same_as_remote') {
+            conflictSummary.skippedUnchanged.push({ relPath: rel, reason: verdict.reason });
+            continue;
+          }
+
+          if (verdict.requiresDecision && !overwriteSet.has(rel)) {
+            conflictSummary.skippedConflicts.push({ relPath: rel, status: verdict.status, reason: verdict.reason });
+            continue;
+          }
+
+          approved.push(f);
+        }
+        toUpload = approved;
+      }
+
+      const holdCount = conflictSummary.skippedConflicts.length + conflictSummary.blockedFiles.length + conflictSummary.recheckBlockedFiles.length;
+      recordStep(
+        'conflict_check',
+        holdCount > 0 ? 'warn' : 'ok',
+        `Gửi ${toUpload.length}, giống host ${conflictSummary.skippedUnchanged.length}, bỏ qua ${conflictSummary.skippedByUser.length}, xung đột/chặn ${holdCount}`
+      );
+    }
+
+    const shouldUploadSqlOnly = Boolean(exportedSqlFile && !opts.autoImportDb && opts.uploadSql !== false);
+    const totalFiles = toUpload.length + (shouldUploadSqlOnly ? 1 : 0);
 
     if (deployBackupsDir && opts.backupBeforeOverwrite && toUpload.length > 0) {
       backupInfo = await backupRemoteFilesBeforeOverwrite({
@@ -1560,6 +1836,7 @@ async function deployProject({
         dbTouched: Boolean(opts.exportDb && opts.autoImportDb),
         toUpload,
         backupsDir: deployBackupsDir,
+        prefetchedRemoteBuffers,
         signal,
         onProgress
       });
@@ -1584,12 +1861,19 @@ async function deployProject({
         signal,
         onProgress,
         onUploadCommitted: async (zippedFiles, transformedEnv) => {
+          const now = new Date().toISOString();
           for (const f of zippedFiles) {
             uploadedList.push(f.relativePosix);
             if (transformedEnv !== null && f.relativePosix === '.env') {
-              deployedHashes[f.relativePosix] = sha256Buffer(Buffer.from(transformedEnv, 'utf8'));
+              const buf = Buffer.from(transformedEnv, 'utf8');
+              const hash = sha256Buffer(buf);
+              deployedHashes[f.relativePosix] = hash;
+              uploadedMetaMap[f.relativePosix] = { sha256: hash, size: buf.length, deployedAt: now, deployId: resolvedDeployId, transformed: true };
             } else if (fs.existsSync(f.localPath)) {
-              deployedHashes[f.relativePosix] = sha256Buffer(fs.readFileSync(f.localPath));
+              const buf = fs.readFileSync(f.localPath);
+              const hash = sha256Buffer(buf);
+              deployedHashes[f.relativePosix] = hash;
+              uploadedMetaMap[f.relativePosix] = { sha256: hash, size: buf.length, deployedAt: now, deployId: resolvedDeployId, transformed: false };
             }
           }
           if (backupInfo) {
@@ -1623,6 +1907,8 @@ async function deployProject({
         checkAborted(signal);
         const remoteFile = path.posix.join(remoteBase, file.relativePosix);
         let payloadHash = '';
+        let payloadSize = Number(file.size || 0);
+        let payloadTransformed = false;
         try {
           await withRetry(async attempt => {
             if (attempt > 0) {
@@ -1641,9 +1927,14 @@ async function deployProject({
               });
               const buf = Buffer.from(transformed, 'utf8');
               payloadHash = sha256Buffer(buf);
+              payloadSize = buf.length;
+              payloadTransformed = true;
               await workerClient.uploadBuffer(buf, remoteFile);
             } else {
-              payloadHash = sha256Buffer(fs.readFileSync(file.localPath));
+              const buf = fs.readFileSync(file.localPath);
+              payloadHash = sha256Buffer(buf);
+              payloadSize = buf.length;
+              payloadTransformed = false;
               await workerClient.uploadFile(file.localPath, remoteFile);
             }
           }, 2, signal);
@@ -1654,6 +1945,13 @@ async function deployProject({
 
         uploadedList.push(file.relativePosix);
         deployedHashes[file.relativePosix] = payloadHash;
+        uploadedMetaMap[file.relativePosix] = {
+          sha256: payloadHash,
+          size: payloadSize,
+          deployedAt: new Date().toISOString(),
+          deployId: resolvedDeployId,
+          transformed: payloadTransformed
+        };
         if (backupInfo) {
           backupInfo.meta.uploadedFiles = [...uploadedList];
           backupInfo.meta.deployedHashes = { ...deployedHashes };
@@ -1683,12 +1981,28 @@ async function deployProject({
       recordStep('upload', 'ok', `Đã tải lên ${uploadedFiles}/${totalFiles} tệp`);
     }
 
+    if (conflictGuardActive && Object.keys(uploadedMetaMap).length > 0) {
+      updateBaselineEntries(baselinesDir, baselineTarget, uploadedMetaMap);
+      recordStep('baseline', 'ok', `Đã lưu mốc nội dung cho ${Object.keys(uploadedMetaMap).length} tệp`);
+    }
+
     if (mFile) {
-      const nextManifest = {};
-      for (const f of scannedFiles) {
-        nextManifest[f.relativePosix] = { size: f.size, mtimeMs: f.mtimeMs };
+      if (conflictGuardActive) {
+        const uploadedSet = new Set(uploadedList);
+        const nextManifest = { ...prevManifest };
+        for (const f of scannedFiles) {
+          if (uploadedSet.has(f.relativePosix)) {
+            nextManifest[f.relativePosix] = { size: f.size, mtimeMs: f.mtimeMs };
+          }
+        }
+        saveManifest(mFile, nextManifest);
+      } else {
+        const nextManifest = {};
+        for (const f of scannedFiles) {
+          nextManifest[f.relativePosix] = { size: f.size, mtimeMs: f.mtimeMs };
+        }
+        saveManifest(mFile, nextManifest);
       }
-      saveManifest(mFile, nextManifest);
       recordStep('manifest', 'ok', 'Đã cập nhật manifest');
     }
 
@@ -1757,6 +2071,7 @@ async function deployProject({
       urlCheck,
       rollbackRecommended: Boolean(urlCheck && !urlCheck.ok),
       steps,
+      conflictSummary,
       backupDir: backupInfo?.deployBackupDir || '',
       backupReady: Boolean(backupInfo?.metaPath && fs.existsSync(backupInfo.metaPath)),
       overwrittenCount: backupInfo?.meta?.overwrittenFiles?.length || 0,
@@ -1769,6 +2084,9 @@ async function deployProject({
     };
   } catch (err) {
     recordStep('error', 'error', err.message);
+    if (conflictGuardActive && Object.keys(uploadedMetaMap).length > 0) {
+      try { updateBaselineEntries(baselinesDir, baselineTarget, uploadedMetaMap); } catch {}
+    }
     if (backupInfo) {
       backupInfo.meta.uploadedFiles = [...uploadedList];
       backupInfo.meta.deployedHashes = { ...deployedHashes };
@@ -2246,6 +2564,7 @@ async function rollbackDeploy({
   deployId,
   ftpConfig,
   backupsDir,
+  baselinesDir = '',
   deleteNewFiles = false,
   confirmDeleteNewFiles = false,
   allowDrifted = false,
@@ -2264,9 +2583,12 @@ async function rollbackDeploy({
   }
 
   const dir = path.join(backupsDir, preview.deployId);
+  let meta = null;
+  try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'backup-meta.json'), 'utf8')); } catch {}
   const totalSteps = preview.filesToRestore.length + (deleteNewFiles && confirmDeleteNewFiles ? preview.newFilesToDelete.length : 0);
   const client = createRemoteClient(ftpConfig, clientFactory);
   const restoredFiles = [];
+  const restoredEntries = [];
   const deletedNewFiles = [];
 
   try {
@@ -2278,6 +2600,7 @@ async function rollbackDeploy({
       await client.ensureDir(path.posix.dirname(remoteFile));
       await client.uploadFile(localBackup, remoteFile);
       restoredFiles.push(item.relPath);
+      restoredEntries.push({ relPath: item.relPath, sha256: item.sha256, size: item.size });
       done += 1;
       onProgress?.({
         stage: 'rollback',
@@ -2312,6 +2635,22 @@ async function rollbackDeploy({
       }
     }
 
+    let baselineSynced = false;
+    if (baselinesDir && meta?.projectDir) {
+      syncBaselineAfterRollback(
+        baselinesDir,
+        {
+          projectDir: meta.projectDir,
+          host: meta.host || ftpConfig.host || '',
+          port: Number(meta.port) || resolveTargetPort(ftpConfig),
+          remoteBase: preview.remoteBase,
+          environment: meta.environment || ftpConfig.environment || 'demo'
+        },
+        { restoredEntries, deletedPaths: deletedNewFiles, deployId: preview.deployId }
+      );
+      baselineSynced = true;
+    }
+
     return {
       ok: true,
       deployId: preview.deployId,
@@ -2321,6 +2660,7 @@ async function rollbackDeploy({
       deletedNewFiles,
       skippedNewCount: deleteNewFiles && confirmDeleteNewFiles ? 0 : preview.newFilesToDelete.length,
       driftedWarnings: preview.driftedFiles,
+      baselineSynced,
       dbRollbackSupported: false,
       dbNotice: DB_ROLLBACK_NOTICE
     };
@@ -2386,6 +2726,8 @@ module.exports = {
   compareLocalRemote,
   inspectRemoteFiles,
   inspectRemoteChanges,
+  inspectDeployConflictsLive,
+  getConflictFileDiff,
   backupRemoteFilesBeforeOverwrite,
   clearDeployBackups,
   loadDeployHistory,

@@ -11,6 +11,10 @@ const nasaniMod = require('./nasani');
 const terminalHub = require('./terminal-hub');
 const gitMod = require('./git');
 const dbMod = require('./database');
+const editorMod = require('./editor');
+const phpEnvMod = require('./php-env');
+const phpLogsMod = require('./php-logs');
+const { prepareTerminal } = require('./terminal');
 const { defaults: defaultSettings } = require('./settings');
 
 function registerExtraIpc(ctx) {
@@ -33,7 +37,11 @@ function registerExtraIpc(ctx) {
     requireVip,
     saveSettings,
     jobQueue,
-    backupScheduler
+    backupScheduler,
+    startService,
+    applySiteConfig,
+    isInstalled,
+    getTerminal
   } = ctx;
 
   const logActivity = entry => {
@@ -514,6 +522,8 @@ function registerExtraIpc(ctx) {
     return res;
   }));
 
+  let activeNasaniBatch = null;
+
   ipcMain.handle('nasani:validate', respond(async value => {
     const req = isRecord(value) ? value : {};
     const site = findSite(req.name);
@@ -522,18 +532,225 @@ function registerExtraIpc(ctx) {
     const report = await nasaniMod.validateProject({
       directory: site.directory,
       dbApi,
-      dbName: req.dbName || site.dbName || ''
+      dbName: req.dbName || site.dbName || '',
+      projectName: site.name
     });
-    logActivity({ category: 'nasani', action: 'Kiểm tra dự án', target: `${site.name} (${report.score}/100)`, status: report.summary.error ? 'warn' : 'ok' });
+    nasaniMod.saveValidationReport(paths.nasaniReports, report);
+    logActivity({
+      category: 'nasani',
+      action: 'Kiểm tra dự án',
+      target: `${site.name} (${report.score}/100)`,
+      status: report.summary.error ? 'warn' : (report.dbCoverage?.complete ? 'ok' : 'warn')
+    });
     return report;
+  }));
+
+  ipcMain.handle('nasani:batchPrepare', respond(value => {
+    const req = isRecord(value) ? value : {};
+    const allSites = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+    const nameFilter = Array.isArray(req.names) && req.names.length
+      ? new Set(req.names.map(n => String(n || '').trim()).filter(Boolean))
+      : null;
+    const selected = nameFilter ? allSites.filter(s => nameFilter.has(s.name)) : allSites;
+    return selected.map(s => nasaniMod.checkNasaniCompatibility(s));
+  }));
+
+  ipcMain.handle('nasani:batchStart', respond(value => {
+    const req = isRecord(value) ? value : {};
+    if (activeNasaniBatch && activeNasaniBatch.batch?.status === 'running') {
+      throw new Error('Đang có phiên quét hàng loạt NASANI đang chạy.');
+    }
+    const allSites = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+    const names = Array.isArray(req.names) ? req.names.map(n => String(n || '').trim()).filter(Boolean) : [];
+    const selected = names.length ? allSites.filter(s => names.includes(s.name)) : allSites;
+    if (!selected.length) throw new Error('Chọn ít nhất 1 dự án để quét.');
+
+    const targets = selected.map(s => nasaniMod.checkNasaniCompatibility(s));
+    const batchState = {
+      jobId: '',
+      stopRequested: false,
+      batch: {
+        batchId: '',
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        finishedAt: '',
+        total: targets.length,
+        compatibleTotal: targets.filter(t => t.compatible).length,
+        skippedCount: targets.filter(t => !t.compatible).length,
+        completedCount: 0,
+        stoppedCount: 0,
+        failedCount: 0,
+        currentProject: '',
+        stopRequested: false,
+        items: targets.map(t => ({
+          name: t.name,
+          directory: t.directory,
+          database: t.database || '',
+          type: t.type || '',
+          compatible: t.compatible,
+          status: t.compatible ? 'queued' : 'skipped',
+          reason: t.reason || '',
+          scanId: '',
+          score: null,
+          errorCount: 0,
+          warnCount: 0,
+          okCount: 0,
+          fixableCount: 0,
+          dbStatus: t.compatible ? 'pending' : 'skipped',
+          cleanupUploadsLocked: false,
+          categories: {},
+          checkedAt: ''
+        }))
+      }
+    };
+    activeNasaniBatch = batchState;
+
+    const queued = jobQueue.enqueue({
+      type: 'nasani_batch_scan',
+      project: `${targets.length} dự án`,
+      label: `Quét NASANI hàng loạt (${targets.length} dự án)`,
+      dedupeKey: 'nasani-batch-scan',
+      cancellable: true,
+      meta: { total: targets.length, compatible: targets.filter(t => t.compatible).length },
+      runner: async ctx => {
+        let dbApi = null;
+        try { dbApi = databaseApi(); } catch {}
+        const result = await nasaniMod.runBatchScan({
+          targets,
+          shouldStop: () => batchState.stopRequested || ctx.signal.aborted,
+          validateOne: async item => {
+            const report = await nasaniMod.validateProject({
+              directory: item.directory,
+              dbApi,
+              dbName: item.database || '',
+              projectName: item.name
+            });
+            nasaniMod.saveValidationReport(paths.nasaniReports, report);
+            return report;
+          },
+          onProgress: snapshot => {
+            batchState.batch = snapshot;
+            ctx.setProgress({
+              percent: snapshot.percent,
+              stage: snapshot.status,
+              message: snapshot.message
+            });
+            send('nasani-batch-progress', snapshot);
+          }
+        });
+        batchState.batch = result;
+        send('nasani-batch-progress', { ...result, percent: 100 });
+        logActivity({
+          category: 'nasani',
+          action: result.status === 'stopped' ? 'Dừng quét NASANI hàng loạt' : 'Quét NASANI hàng loạt',
+          target: `${result.completedCount}/${result.compatibleTotal} dự án`,
+          status: result.failedCount ? 'warn' : 'ok',
+          detail: `Bỏ qua ${result.skippedCount}, dừng ${result.stoppedCount}`
+        });
+        return result;
+      }
+    });
+
+    batchState.jobId = queued.job.id;
+    queued.promise.catch(() => {});
+    return { jobId: queued.job.id, deduplicated: queued.deduplicated, batch: batchState.batch };
+  }));
+
+  ipcMain.handle('nasani:batchStop', respond(() => {
+    if (!activeNasaniBatch) return { stopping: false, batch: null };
+    activeNasaniBatch.stopRequested = true;
+    if (activeNasaniBatch.batch) {
+      activeNasaniBatch.batch.stopRequested = true;
+      send('nasani-batch-progress', {
+        ...activeNasaniBatch.batch,
+        stopRequested: true,
+        message: 'Đang chờ dự án hiện tại hoàn tất để dừng…'
+      });
+    }
+    if (activeNasaniBatch.jobId) {
+      try { jobQueue.cancel(activeNasaniBatch.jobId); } catch {}
+    }
+    return { stopping: true, batch: activeNasaniBatch.batch };
+  }));
+
+  ipcMain.handle('nasani:batchStatus', respond(() => activeNasaniBatch?.batch || null));
+
+  ipcMain.handle('nasani:reports:list', respond(value => {
+    const req = isRecord(value) ? value : {};
+    return nasaniMod.listValidationReports(paths.nasaniReports, {
+      project: req.project || '',
+      limit: req.limit || 100
+    });
+  }));
+
+  ipcMain.handle('nasani:reports:get', respond(value => {
+    const scanId = typeof value === 'string' ? value : value?.scanId;
+    return nasaniMod.loadValidationReport(paths.nasaniReports, scanId);
+  }));
+
+  ipcMain.handle('nasani:reports:compare', respond(value => {
+    const req = isRecord(value) ? value : {};
+    const baseReport = nasaniMod.loadValidationReport(paths.nasaniReports, req.baseScanId);
+    const targetReport = nasaniMod.loadValidationReport(paths.nasaniReports, req.targetScanId);
+    return nasaniMod.compareValidationReports(baseReport, targetReport);
   }));
 
   ipcMain.handle('nasani:fixPreview', respond(async value => {
     const req = isRecord(value) ? value : {};
     const site = findSite(req.name);
     const dbApi = databaseApi();
-    const report = await nasaniMod.validateProject({ directory: site.directory, dbApi, dbName: req.dbName || site.dbName || '' });
+    const report = await nasaniMod.validateProject({
+      directory: site.directory,
+      dbApi,
+      dbName: req.dbName || site.dbName || '',
+      projectName: site.name
+    });
+    nasaniMod.saveValidationReport(paths.nasaniReports, report);
     return { report, fixes: nasaniMod.previewNasaniFixes(report) };
+  }));
+
+  ipcMain.handle('nasani:fixPreviewRecords', respond(async value => {
+    const req = isRecord(value) ? value : {};
+    const entries = [];
+    if (Array.isArray(req.scanIds) && req.scanIds.length) {
+      for (const scanId of req.scanIds) {
+        try {
+          const report = nasaniMod.loadValidationReport(paths.nasaniReports, scanId);
+          entries.push({
+            project: report.project,
+            directory: report.directory,
+            database: report.database,
+            report
+          });
+        } catch {}
+      }
+    } else if (Array.isArray(req.names) && req.names.length) {
+      const dbApi = databaseApi();
+      for (const name of req.names) {
+        const site = findSite(name);
+        const report = await nasaniMod.validateProject({
+          directory: site.directory,
+          dbApi,
+          dbName: site.dbName || '',
+          projectName: site.name
+        });
+        nasaniMod.saveValidationReport(paths.nasaniReports, report);
+        entries.push({
+          project: site.name,
+          directory: site.directory,
+          database: report.database,
+          report
+        });
+      }
+    } else if (req.report && isRecord(req.report)) {
+      entries.push({
+        project: req.report.project || '',
+        directory: req.report.directory || '',
+        database: req.report.database || '',
+        report: req.report
+      });
+    }
+    return nasaniMod.previewRecordFixes(entries);
   }));
 
   ipcMain.handle('nasani:fixApply', respond(value => exclusive(async () => {
@@ -550,10 +767,67 @@ function registerExtraIpc(ctx) {
     return { ...res, backupFile: res.backupFile ? path.relative(root, res.backupFile) : '' };
   })));
 
+  ipcMain.handle('nasani:fixApplyRecords', respond(value => exclusive(async () => {
+    const req = isRecord(value) ? value : {};
+    const selectedRecords = Array.isArray(req.records) ? req.records : [];
+    const scanMap = isRecord(req.previousScanIds) ? req.previousScanIds : {};
+    const projectNames = Array.isArray(req.projectsToRescan) && req.projectsToRescan.length
+      ? req.projectsToRescan
+      : [...new Set(selectedRecords.flatMap(r => Array.isArray(r.projects) ? r.projects : []))];
+    const projectsToRescan = [];
+    for (const pName of projectNames) {
+      let site;
+      try { site = findSite(pName); } catch { continue; }
+      let previousReport = null;
+      const scanId = scanMap[pName];
+      if (scanId) {
+        try { previousReport = nasaniMod.loadValidationReport(paths.nasaniReports, scanId); } catch {}
+      }
+      if (!previousReport) {
+        const latest = nasaniMod.listValidationReports(paths.nasaniReports, { project: pName, limit: 1 })[0];
+        if (latest?.scanId) {
+          try { previousReport = nasaniMod.loadValidationReport(paths.nasaniReports, latest.scanId); } catch {}
+        }
+      }
+      projectsToRescan.push({
+        project: site.name,
+        directory: site.directory,
+        database: previousReport?.database || site.dbName || '',
+        previousReport
+      });
+    }
+    const res = await nasaniMod.applyRecordFixes({
+      dbApi: databaseApi(),
+      selectedRecords,
+      backupsDir: paths.backups,
+      projectsToRescan,
+      reportsDir: paths.nasaniReports
+    });
+    logActivity({
+      category: 'nasani',
+      action: 'Sửa bản ghi NASANICORE',
+      target: `${res.applied.length} đã sửa, ${res.skipped.length} bỏ qua`,
+      status: res.skipped.length ? 'warn' : 'ok',
+      detail: res.backups.map(b => b.database).join(', ')
+    });
+    return {
+      ...res,
+      backups: res.backups.map(b => ({ ...b, file: path.relative(root, b.file) }))
+    };
+  })));
+
   ipcMain.handle('nasani:cleanUploads', respond(value => {
     const req = isRecord(value) ? value : {};
     const site = findSite(req.name);
-    const res = nasaniMod.cleanUnusedUploads(site.directory, Array.isArray(req.files) ? req.files : []);
+    const latest = nasaniMod.listValidationReports(paths.nasaniReports, { project: site.name, limit: 1 })[0];
+    const coverage = req.dbCoverage?.cleanupUploadsLocked
+      ? req.dbCoverage
+      : (latest?.cleanupUploadsLocked ? { cleanupUploadsLocked: true, cleanupUploadsLockReason: 'Đã khóa dọn ảnh thừa vì dữ liệu DB chưa được kiểm tra đầy đủ ở lần quét gần nhất.' } : null);
+    const res = nasaniMod.cleanUnusedUploads(
+      site.directory,
+      Array.isArray(req.files) ? req.files : [],
+      { dbCoverage: coverage }
+    );
     logActivity({ category: 'nasani', action: 'Dọn ảnh thừa', target: site.name, status: 'ok', detail: `${res.removed} file` });
     return res;
   }));
@@ -562,12 +836,15 @@ function registerExtraIpc(ctx) {
     const req = isRecord(value) ? value : {};
     const format = req.format === 'json' ? 'json' : 'markdown';
     const ext = format === 'json' ? 'json' : 'md';
+    const prefix = req.diff ? 'nasani-compare' : 'nasani-report';
     const result = await dialog.showSaveDialog(getWindow(), {
-      defaultPath: path.join(root, `nasani-report-${Date.now()}.${ext}`),
+      defaultPath: path.join(root, `${prefix}-${Date.now()}.${ext}`),
       filters: [{ name: format.toUpperCase(), extensions: [ext] }]
     });
     if (result.canceled || !result.filePath) return null;
-    const text = nasaniMod.formatValidationReport(req.report, format);
+    const text = req.diff
+      ? nasaniMod.formatComparisonReport(req.diff, format)
+      : nasaniMod.formatValidationReport(req.report, format);
     fs.writeFileSync(result.filePath, text, 'utf8');
     return { filePath: result.filePath };
   }));
@@ -635,10 +912,35 @@ function registerExtraIpc(ctx) {
     return deployMod.inspectRemoteChanges({
       projectDir,
       ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+      dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
       options: opts,
       profileId: req.profileId || '',
-      manifestsDir: path.join(paths.data, 'deploy-manifests')
+      manifestsDir: path.join(paths.data, 'deploy-manifests'),
+      baselinesDir: paths.deployBaselines
     });
+  }));
+
+  ipcMain.handle('deploy:inspectConflicts', respond(async value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    const deployMod = getDeploy();
+    const projectDir = path.resolve(req.projectDir || '');
+    const opts = isRecord(req.options) ? { ...req.options, quickMode: req.quickMode || req.options.quickMode || 'full' } : { quickMode: req.quickMode || 'full' };
+    return deployMod.inspectDeployConflictsLive({
+      projectDir,
+      ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
+      dbConfig: isRecord(req.dbConfig) ? req.dbConfig : {},
+      options: opts,
+      profileId: req.profileId || '',
+      manifestsDir: path.join(paths.data, 'deploy-manifests'),
+      baselinesDir: paths.deployBaselines
+    });
+  }));
+
+  ipcMain.handle('deploy:conflictDiff', respond(value => {
+    requireVip();
+    const req = isRecord(value) ? value : {};
+    return getDeploy().getConflictFileDiff(req.previewId, req.relPath);
   }));
 
   ipcMain.handle('deploy:history', respond(() => {
@@ -683,6 +985,7 @@ function registerExtraIpc(ctx) {
           deployId: req.deployId,
           ftpConfig: isRecord(req.ftpConfig) ? req.ftpConfig : {},
           backupsDir: paths.deployBackups,
+          baselinesDir: paths.deployBaselines,
           deleteNewFiles: Boolean(req.deleteNewFiles),
           confirmDeleteNewFiles: Boolean(req.confirmDeleteNewFiles),
           allowDrifted: Boolean(req.allowDrifted),
@@ -806,6 +1109,154 @@ function registerExtraIpc(ctx) {
     const req = isRecord(value) ? value : {};
     const site = findSite(req.name);
     return gitMod.createGitignore(site.directory, req.preset || site.type || 'php');
+  }));
+
+  ipcMain.handle('project:phpEnv:inspect', respond(async value => {
+    const req = isRecord(value) ? value : { name: typeof value === 'string' ? value : '' };
+    const allSites = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+    const site = allSites.find(s => s.name === req.name);
+    if (!site) throw new Error(`Không tìm thấy dự án "${req.name}".`);
+    return phpEnvMod.inspectSitePhpEnvironment({
+      paths,
+      settings,
+      services: getServices(),
+      site,
+      allSites,
+      runComposerCheck: site.type !== 'nasani'
+    });
+  }));
+
+  ipcMain.handle('project:phpEnv:enableExt', respond(value => exclusive(async () => {
+    const req = isRecord(value) ? value : {};
+    if (req.confirmed !== true) {
+      throw new Error('Cần xác nhận trước khi sửa file php.ini dùng chung.');
+    }
+    const allSites = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+    const site = allSites.find(s => s.name === req.name);
+    if (!site) throw new Error(`Không tìm thấy dự án "${req.name}".`);
+    const targetPhp = req.phpId || site.php || settings.phpRuntime;
+    const phpDir = phpDirFor(targetPhp);
+    phpConfigMod.setPhpExtension(phpDir, req.extension, true);
+    if (manager.state('apache') === 'running') {
+      await manager.stop('apache');
+      await startService('apache');
+    }
+    logActivity({ category: 'php', action: 'Bật extension (từ kiểm tra môi trường)', target: `${targetPhp}: ${req.extension}`, status: 'ok' });
+    return phpEnvMod.inspectSitePhpEnvironment({
+      paths,
+      settings,
+      services: getServices(),
+      site,
+      allSites,
+      runComposerCheck: site.type !== 'nasani'
+    });
+  })));
+
+  ipcMain.handle('project:workspace:prefsGet', respond(value => {
+    const name = typeof value === 'string' ? value : value?.name || '';
+    return phpEnvMod.getSiteWorkspacePrefs(paths.workspacePrefs, name);
+  }));
+
+  ipcMain.handle('project:workspace:prefsSet', respond(value => {
+    const req = isRecord(value) ? value : {};
+    return phpEnvMod.saveWorkspacePrefs(paths.workspacePrefs, {
+      siteName: req.name || '',
+      prefs: isRecord(req.prefs) ? req.prefs : {},
+      saveAsDefault: Boolean(req.saveAsDefault)
+    });
+  }));
+
+  ipcMain.handle('project:workspace:reset', respond(value => {
+    const id = typeof value === 'string' ? value : value?.sessionId || '';
+    return phpEnvMod.resetLaunchSession(id);
+  }));
+
+  ipcMain.handle('project:workspace:start', respond(value => exclusive(async () => {
+    const req = isRecord(value) ? value : {};
+    const allSites = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+    let site = allSites.find(s => s.name === req.name);
+    if (!site) throw new Error(`Không tìm thấy dự án "${req.name}".`);
+    const prefs = req.prefs
+      ? phpEnvMod.saveWorkspacePrefs(paths.workspacePrefs, {
+          siteName: site.name,
+          prefs: req.prefs,
+          saveAsDefault: Boolean(req.saveAsDefault)
+        })
+      : phpEnvMod.getSiteWorkspacePrefs(paths.workspacePrefs, site.name);
+    let sessionId = typeof req.sessionId === 'string' && req.sessionId.trim() ? req.sessionId.trim() : '';
+    if (!sessionId) {
+      sessionId = phpEnvMod.createLaunchSession({ site, prefs }).sessionId;
+    }
+    const result = await phpEnvMod.runLaunchSession(sessionId, {
+      site,
+      settings,
+      skipEnvCheck: Boolean(req.skipEnvCheck),
+      inspectEnv: () => phpEnvMod.inspectSitePhpEnvironment({
+        paths,
+        settings,
+        services: getServices(),
+        site,
+        allSites,
+        runComposerCheck: site.type !== 'nasani'
+      }),
+      enableSite: async siteName => {
+        if (typeof applySiteConfig === 'function') {
+          await applySiteConfig({ name: siteName, enabled: true });
+        } else {
+          sites.set(paths.sites, paths.www, settings, getServices(), { name: siteName, enabled: true });
+        }
+        const refreshed = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime).find(s => s.name === siteName);
+        if (refreshed) site = refreshed;
+      },
+      getServiceState: id => manager.state(id),
+      startService: async id => {
+        if (typeof isInstalled === 'function' && !isInstalled(getServices().get(id))) {
+          throw new Error(`Dịch vụ "${id}" chưa được cài đặt.`);
+        }
+        await startService(id);
+      },
+      getPortConflicts: ports => telemetryMod.getPortConflicts(ports),
+      openEditor: siteName => editorMod.openInCode(findSite(siteName).directory, settings),
+      openExternalTerminal: siteName => getTerminal().openTerminal(paths, settings, getServices(), siteName),
+      prepareSiteTerminal: siteName => prepareTerminal(paths, settings, getServices(), siteName),
+      openUrl: url => shell.openExternal(url)
+    });
+    if (result.status === 'done') {
+      sites.set(paths.sites, paths.www, settings, getServices(), { name: site.name, lastOpenedAt: new Date().toISOString() });
+      logActivity({ category: 'project', action: 'Bắt đầu làm việc', target: `${site.name} (${site.php})`, status: 'ok' });
+    }
+    return result;
+  })));
+
+  ipcMain.handle('project:logs:snapshot', respond(value => {
+    const name = typeof value === 'string' ? value : value?.name;
+    const site = findSite(name);
+    const logFiles = phpLogsMod.discoverProjectLogFiles(paths, site);
+    return {
+      siteName: site.name,
+      cursors: phpLogsMod.createLogCursors(logFiles),
+      capturedAt: new Date().toISOString()
+    };
+  }));
+
+  ipcMain.handle('project:logs:read', respond(value => {
+    const req = isRecord(value) ? value : { name: typeof value === 'string' ? value : '' };
+    const allSites = sites.load(paths.sites, paths.www, settings.tld, settings.phpRuntime);
+    const site = allSites.find(s => s.name === req.name);
+    if (!site) throw new Error(`Không tìm thấy dự án "${req.name}".`);
+    return phpLogsMod.analyzeProjectLogs({
+      paths,
+      site,
+      allSites,
+      cursors: isRecord(req.cursors) ? req.cursors : null,
+      mode: req.mode === 'since' ? 'since' : 'recent'
+    });
+  }));
+
+  ipcMain.handle('project:logs:openLocation', respond(value => {
+    const req = isRecord(value) ? value : {};
+    const site = findSite(req.name);
+    return editorMod.openFileAtLine(site.directory, req.filePath, req.line, settings, { column: req.column || 0 });
   }));
 
   ipcMain.handle('open:externalPath', respond(value => {
